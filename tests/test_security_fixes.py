@@ -713,9 +713,14 @@ def test_a1_no_real_github_account_in_the_one_liners_and_it_fails_loudly(tmp_pat
     root = Path(__file__).resolve().parents[1]
     for f in ("get.sh", "get.ps1", "README.md"):
         assert "github.com/OWNER" not in (root / f).read_text(encoding="utf-8"), f
-    assert "__HANDBY_RELEASE_REPO__" in (root / "get.sh").read_text(encoding="utf-8")
+    import re
+    sh = (root / "get.sh").read_text(encoding="utf-8")
+    repo = re.search(r'^REPO="([^"]*)"', sh, re.M).group(1)
+    # the source keeps the placeholder; the public tree / release has it filled with a real owner/repo
+    assert repo == "__HANDBY_RELEASE_REPO__" or re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repo), repo
+    assert repo.split("/")[0] != "OWNER"
     bash = shutil.which("bash")
-    if bash:  # with the placeholder still in, get.sh stops before contacting anything
+    if bash and repo.startswith("__"):  # with the placeholder still in, get.sh stops before contacting anything
         r = subprocess.run([bash, str(root / "get.sh")], capture_output=True, text=True,
                            env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
         assert r.returncode != 0 and "release location" in r.stderr
@@ -725,11 +730,12 @@ def test_a1_export_refuses_the_owner_placeholder_and_release_fills_the_repo(tmp_
     import importlib.util
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    spec = importlib.util.spec_from_file_location("exp", root / "scripts" / "export_public.py")
-    exp = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(exp)
-    assert exp.forbidden_placeholder("curl https://github.com/OWNER/handby/releases") is not None
-    assert exp.forbidden_placeholder("https://github.com/__HANDBY_RELEASE_REPO__/releases") is None
+    if (root / "scripts" / "export_public.py").exists():  # the dev tree only; the public export leaves it out
+        spec = importlib.util.spec_from_file_location("exp", root / "scripts" / "export_public.py")
+        exp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(exp)
+        assert exp.forbidden_placeholder("curl https://github.com/OWNER/handby/releases") is not None
+        assert exp.forbidden_placeholder("https://github.com/__HANDBY_RELEASE_REPO__/releases") is None
     spec = importlib.util.spec_from_file_location("rel", root / "scripts" / "build_release.py")
     rel = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rel)
@@ -779,6 +785,8 @@ def test_a2_token_file_is_private_and_callers_send_it(tmp_path):
     assert "local_headers" in src[src.index("def _post("):src.index("def _post(") + 600]
     for f in ("relay/approvals.py", "relay/buy.py", "relay/card.py", "relay/desktop.py", "relay/learn.py",
               "relay/calls_client.py", "relay/phone.py", "relay/setup.py"):
+        if not (root / f).exists():  # relay/phone.py is left out of the public export
+            continue
         assert "local_headers" in (root / f).read_text(encoding="utf-8") or "local_token" in \
             (root / f).read_text(encoding="utf-8"), f
     panel = (root / "relay" / "panel.html").read_text(encoding="utf-8")

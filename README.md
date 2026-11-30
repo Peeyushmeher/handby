@@ -6,6 +6,14 @@
 
 <p align="center"><a href="https://handby.pages.dev">Website</a> · <a href="#install">Install</a> · <a href="#security-in-short">Security</a> · <a href="https://github.com/Peeyushmeher/handby/issues">Help</a></p>
 
+<table align="center">
+<tr>
+<td align="center"><h3><a href="https://github.com/Peeyushmeher/handby/releases/download/v0.1.8/handby-v0.1.8.zip">Download for Windows</a></h3><sub>handby-v0.1.8.zip · unzip, double-click <b>Install Handby</b></sub><br><sub>SHA-256 <code>9c2bfe299301c04e8c99995fb05d6d6c176ab7faf65379b65655b7ca05540303</code></sub></td>
+<td align="center"><h3><a href="https://github.com/Peeyushmeher/handby/releases/download/v0.1.8/Handby-0.1.8.pkg">Download for Mac</a></h3><sub>Handby-0.1.8.pkg · notarized installer</sub><br><sub>SHA-256 <code>__PKG_SHA__</code></sub></td>
+</tr>
+</table>
+
+
 Handby is the voice line between your iPhone and the coding agent on your own Windows PC or Mac. You talk on
 your phone. The agent you already use, like Claude Code or Codex, does the work on your computer and answers
 out loud. Step away from the desk and keep your agent working: from the couch, the kitchen, or anywhere with
@@ -42,14 +50,13 @@ Handby 0.1.8 is pre-release software. It is free and open source (Apache-2.0).
 - **A coding agent, installed and logged in** on the computer: Claude Code or Codex CLI (tested), or Gemini CLI,
   Aider or opencode (experimental). `claude --version` or `codex --version` must print a version.
 - **Tailscale** (free for personal use, works away from home), with the **same Tailscale account on the computer
-  and the phone**. The installer installs it on the computer if it is missing. Or use your home Wi-Fi, on a
-  trusted home network only.
+  and the phone**. On Windows the installer installs it if it is missing; on a Mac, install it and sign in first.
+  Or use your home Wi-Fi, on a trusted home network only.
 - **About 1 GB of free disk.** The install downloads about 400 MB and takes 5 to 15 minutes.
 - **Windows:** one admin (UAC) prompt near the end installs the safety helper (see [Security](#security-in-short)).
   Click Yes. If you decline, Handby still works and the setup page says "safety helper: not isolated".
-- **Mac, for now:** no safety helper yet (it comes with a notarized Mac installer, later), so a Mac install is
-  "not isolated". Testers have run the Mac install end to end; a voice call on a real Mac has not been confirmed
-  in testing yet.
+- **Mac:** the Mac installer asks for your Mac password and includes the safety helper. Testers have run the Mac
+  install end to end; a voice call on a real Mac has not been confirmed in testing yet.
 
 Optional: a free [Deepgram](https://console.deepgram.com) key makes speech-to-text faster. Without it,
 speech-to-text runs on your computer.
@@ -59,9 +66,29 @@ works for 10 minutes.
 
 ## Install
 
-### 1. Install on your computer
+### 1. Download and install
 
-**One line (recommended).** It downloads Handby 0.1.8, checks its SHA-256 against the one below and refuses to
+**Windows:** [Download for Windows](https://github.com/Peeyushmeher/handby/releases/download/v0.1.8/handby-v0.1.8.zip) (handby-v0.1.8.zip, SHA-256 `9c2bfe299301c04e8c99995fb05d6d6c176ab7faf65379b65655b7ca05540303`).
+
+1. Unzip it, open the folder and double-click **Install Handby** (Install Handby.cmd). It is not signed yet, so
+   Windows may ask "Do you want to run this file?": click **Run**.
+2. A console window installs Handby for your user. It installs Tailscale if it is missing and opens the Tailscale
+   login.
+3. Near the end, one admin (UAC) prompt adds the safety helper: click **Yes**.
+
+**Mac:** [Download for Mac](https://github.com/Peeyushmeher/handby/releases/download/v0.1.8/Handby-0.1.8.pkg) (Handby-0.1.8.pkg, notarized, SHA-256 `__PKG_SHA__`).
+
+1. **First**, install [Tailscale](https://tailscale.com/download/mac) and sign in, so it says Connected. The
+   installer stops and asks for it otherwise.
+2. Double-click **Handby-0.1.8.pkg**, click **Continue**, then **Install**, and enter your Mac password.
+3. It installs Handby and the safety helper, starts Handby and opens the setup page.
+
+To check a download first: `Get-FileHash "$HOME\Downloads\handby-v0.1.8.zip"` (Windows) or
+`shasum -a 256 ~/Downloads/Handby-0.1.8.pkg` (Mac) must show the SHA-256 above.
+
+### Advanced: install from a terminal, or let your agent do it
+
+**One line.** It downloads the same Handby 0.1.8 zip, checks its SHA-256 against `HANDBY_SHA256` and refuses to
 install if they differ, installs Handby with the defaults (your name from the computer's account, the agent it
 finds, Tailscale) and opens the Tailscale login.
 
@@ -83,22 +110,9 @@ curl -fsSL "$HANDBY_RELEASE_URL/get.sh" | sh
 
 On a Mac without Homebrew, it opens Tailscale's download page instead of installing Tailscale.
 
-**Or download the zip:** [handby-v0.1.8.zip](https://github.com/Peeyushmeher/handby/releases/download/v0.1.8/handby-v0.1.8.zip)
-(one zip for Windows and Mac). Its SHA-256:
+On a Mac this way has no safety helper (the setup page says "not isolated"); use the Mac installer for that.
 
-```
-9c2bfe299301c04e8c99995fb05d6d6c176ab7faf65379b65655b7ca05540303
-```
-
-Check it before you run anything: `Get-FileHash "$HOME\Downloads\handby-v0.1.8.zip"` (Windows) or
-`shasum -a 256 ~/Downloads/handby-v0.1.8.zip` (Mac). Then extract it and double-click **Install Handby.cmd**
-(Windows) or **Install Handby.command** (Mac). It does the same as the one line, Tailscale included.
-
-- The files are not signed yet. Windows may ask "Do you want to run this file?": click **Run**.
-- On a Mac, the first time macOS says it can't check the file: click **Done**, open **System Settings › Privacy &
-  Security**, click **Open Anyway**, then double-click it again.
-
-**Or let your agent do it.** Paste this into Claude Code or Codex on the computer:
+**Let your agent do it.** Paste this into Claude Code or Codex on the computer:
 
 > Clone https://github.com/Peeyushmeher/handby and follow its SETUP_AGENT.md to set up Handby on this computer.
 
@@ -108,7 +122,8 @@ chat; the setup page has a field for it.
 
 ### 2. Log in to Tailscale
 
-A browser window opens with the Tailscale login. Log in with the account you will also use on your iPhone.
+On Windows (and with the one line), a browser window opens with the Tailscale login. On a Mac you signed in to
+Tailscale before installing. Use the account you will also use on your iPhone.
 
 When the install finishes, the **setup page** opens in your browser with a QR code. Open it again any time with
 the **Handby** icon on your Desktop, with `handby pair`, or at `http://127.0.0.1:8787/setup` (on that computer
@@ -154,16 +169,17 @@ More: the [Get started page](https://handby.pages.dev/get-started/), [docs/insta
 - **Pairing** uses a one-time QR code (valid 10 minutes); the computer keeps only a hash of the phone's secret.
   One phone at a time.
 - **Home Wi-Fi mode is for a trusted network only.** On shared Wi-Fi, use Tailscale.
-- **The safety helper** (Windows now, Mac later) keeps the phone's key, Stop and the approval settings where a
-  hijacked agent can't change them. Without it, the safety settings are on your computer as your user, like the
-  agent.
+- **Face ID is not a wall against a hijacked agent.** Without the safety helper, approvals, Stop and the limits
+  live on your computer as your user, like the agent. A determined hijacked agent can still get round all of it.
+  The **safety helper** (added by the Windows installer and the Mac installer) keeps the phone's key, Stop and the
+  approval settings where the agent can't change them.
 
 Read the full notes before you pair a phone: [Security on the website](https://handby.pages.dev/faq/#security).
 Details: [docs/approvals.md](docs/approvals.md), [docs/network.md](docs/network.md).
 
 ## Status
 
-Pre-release. Still to come: signed installers, the notarized Mac installer with the safety helper, a Mac
+Pre-release. Still to come: a signed Windows installer, a Mac
 menu-bar and Windows tray app, the approval card in the iPhone app, and Android. The iPhone app is in a public
 TestFlight beta.
 
