@@ -9,7 +9,7 @@
 <table align="center">
 <tr>
 <td align="center"><h3><a href="https://github.com/Peeyushmeher/handby/releases/download/v0.1.8/handby-v0.1.8.zip">Download for Windows</a></h3><sub>handby-v0.1.8.zip · unzip, double-click <b>Install Handby</b></sub><br><sub>SHA-256 <code>9c2bfe299301c04e8c99995fb05d6d6c176ab7faf65379b65655b7ca05540303</code></sub></td>
-<td align="center"><h3><a href="https://github.com/Peeyushmeher/handby/releases/download/v0.1.8/Handby-0.1.8.pkg">Download for Mac</a></h3><sub>Handby-0.1.8.pkg · notarized installer</sub><br><sub>SHA-256 <code>__PKG_SHA__</code></sub></td>
+<td align="center"><h3><a href="https://github.com/Peeyushmeher/handby/releases/download/v0.1.8/Handby-0.1.8.pkg">Download for Mac</a></h3><sub>Handby-0.1.8.pkg · notarized installer</sub><br><sub>SHA-256 <code>7521833ac755e00c248c149d2bbc8210c713561d14912efa90f5d1120e301ef6</code></sub></td>
 </tr>
 </table>
 
@@ -76,7 +76,7 @@ works for 10 minutes.
    login.
 3. Near the end, one admin (UAC) prompt adds the safety helper: click **Yes**.
 
-**Mac:** [Download for Mac](https://github.com/Peeyushmeher/handby/releases/download/v0.1.8/Handby-0.1.8.pkg) (Handby-0.1.8.pkg, notarized, SHA-256 `__PKG_SHA__`).
+**Mac:** [Download for Mac](https://github.com/Peeyushmeher/handby/releases/download/v0.1.8/Handby-0.1.8.pkg) (Handby-0.1.8.pkg, notarized, SHA-256 `7521833ac755e00c248c149d2bbc8210c713561d14912efa90f5d1120e301ef6`).
 
 1. **First**, install [Tailscale](https://tailscale.com/download/mac) and sign in, so it says Connected. The
    installer stops and asks for it otherwise.
