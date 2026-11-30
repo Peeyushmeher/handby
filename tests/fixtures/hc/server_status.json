@@ -1,0 +1,34 @@
+{
+ "core": {
+  "id": "00000000000000000000000000000000",
+  "name": "pc"
+ },
+ "finished": 6,
+ "holder": {
+  "current": true,
+  "instance": "f8fb5781a49764c27b0d17dbf8788e5c",
+  "pid": 29772,
+  "terminals": 13
+ },
+ "holders": [
+  {
+   "current": false,
+   "instance": "6ca2418ab2ecac3e304ecc178d8c50a7",
+   "pid": 19136,
+   "terminals": 14
+  },
+  {
+   "current": true,
+   "instance": "f8fb5781a49764c27b0d17dbf8788e5c",
+   "pid": 29772,
+   "terminals": 13
+  }
+ ],
+ "installed_by": null,
+ "keeps_running_after_logout": null,
+ "live": 27,
+ "logout_linger_user": null,
+ "pid": 20720,
+ "uptime_ms": 124619927,
+ "version": "0.1.22"
+}

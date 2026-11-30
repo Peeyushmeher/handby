@@ -1,0 +1,50 @@
+{
+ "hidden_finished": 6,
+ "machines": [],
+ "terminals": [
+  {
+   "address": "t2y",
+   "agent": "claude-code",
+   "cwd": "C:\\Users\\user\\second-agent",
+   "name": "sa-implementer-ph",
+   "parent": "t2k",
+   "state": "live",
+   "status": "working",
+   "turn": 330,
+   "where": "boss / 26"
+  },
+  {
+   "address": "t109",
+   "agent": "claude-code",
+   "cwd": "C:\\Users\\user\\alongside",
+   "name": "hb-merge",
+   "parent": "t106",
+   "state": "live",
+   "status": "done",
+   "turn": 14,
+   "where": "boss / 25"
+  },
+  {
+   "address": "t10f",
+   "agent": "claude-code",
+   "cwd": "C:\\Users\\user\\hb-release-wt",
+   "name": "hb-win-test",
+   "parent": "t106",
+   "state": "live",
+   "status": "done",
+   "turn": 12,
+   "where": "boss / 24"
+  },
+  {
+   "address": "t10h",
+   "agent": "claude-code",
+   "cwd": "C:\\Users\\user\\alongside",
+   "name": "hb-feat-a",
+   "parent": "t106",
+   "state": "live",
+   "status": "working",
+   "turn": 11,
+   "where": "boss / 23"
+  }
+ ]
+}

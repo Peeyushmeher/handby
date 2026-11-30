@@ -1,0 +1,15 @@
+.env
+.env.livekit
+.env.*
+.venv/
+__pycache__/
+bin/livekit-server.exe
+.pytest_cache/
+relay.log
+outbox/
+inbox/
+models/
+config.*.json
+.boss/
+.playwright-mcp/
+.claude-flow/

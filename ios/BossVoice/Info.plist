@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged with Xcode's generated keys (GENERATE_INFOPLIST_FILE = YES in project.yml). -->
+<plist version="1.0">
+<dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Your voice goes to your own computer, and only while the mic is unmuted.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<!-- O-0136: where Settings > Feedback mails reports. Set FEEDBACK_EMAIL in the Codemagic env group; unset = share sheet. -->
+	<key>FeedbackEmail</key>
+	<string>$(FEEDBACK_EMAIL)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!-- O-0051: the PC is a raw tailnet (100.x) or LAN IP with a self-signed cert the app pins (PinnedTrust: the
+	     QR's SHA-256 is the real check), and LiveKit signalling is plain ws to that IP. A real iPhone refused
+	     pinned https to 100.x with only NSAllowsLocalNetworking (-1200), so ATS is off. Don't add back a
+	     fine-grained key (NSAllowsLocalNetworking, ...ForMedia, ...InWebContent): any of them forces this to NO. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<!-- O-0020: "Open in BossVoice" from the share sheet for any file; iOS copies it to Documents/Inbox. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Any file</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+		</dict>
+	</array>
+	<!-- O-0076: pairing links (<app slug>://pair?...) open the app. APP_URL_SCHEME = APP_NAME (project.yml); URL schemes match case-insensitively,
+	     so APP_NAME "Foo" serves foo://; APP_SLUG is the scheme the PC's QR uses (both registered) and the product name stays out of the code. Without this, tapping the link in another app did nothing. -->
+	<key>AppSlug</key>
+	<string>$(APP_SLUG)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).pair</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(APP_SLUG)</string>
+				<string>$(APP_URL_SCHEME:rfc1034identifier)</string>
+			</array>
+		</dict>
+	</array>
+	<!-- O-0108 Pebble fonts (SIL OFL 1.1, licences in Fonts/). -->
+	<key>UIAppFonts</key>
+	<array>
+		<string>Fraunces.ttf</string>
+		<string>DMSans.ttf</string>
+	</array>
+	<!-- O-0118: Siri also accepts the one-word slug for the app name ("talk to Handby"), via the App Shortcut
+	     .applicationName token. Apple: INAlternativeAppNames keeps working for App Shortcuts (max 3). -->
+	<key>INAlternativeAppNames</key>
+	<array>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>$(APP_SLUG)</string>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
+</dict>
+</plist>

@@ -1,0 +1,9 @@
+# review round 2 R5 + hb-mac: the index is always LF, and so is every checkout (Windows too), so nothing a Windows
+# checkout writes can reach the Mac with CRLF ('#!/bin/bash\r', a plist codesign refuses). scripts/export_public.py
+# also reads the index, never the working tree. Windows PowerShell 5.1 runs LF .ps1 fine.
+* text=auto eol=lf
+*.sh text eol=lf
+*.command text eol=lf
+# cmd.exe needs CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf

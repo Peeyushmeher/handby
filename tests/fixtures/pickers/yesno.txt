@@ -1,0 +1,120 @@
+
+ ▐▛███▛█   Claude Code v2.1.332
+▝▜██████▀  Opus 5.5 · Claude Max
+ ▝▝   ▝▝   ~\proj
+
+
+❯ <hc from="t99 o170-l4">Use the AskUserQuestion tool to ask me one question: which color do I like, with options red, green, blue. Nothing else.</hc>
+
+● Answered Claude's questions:
+  ⎿  · Which color do you like? → Green
+
+● You picked green.
+
+✻ Baked for 7s · done 8:40 PM
+
+❯ <hc from="t99 o170-l4">Use the AskUserQuestion tool to ask me a yes/no question: should I create a file named notes.txt? Options exactly Yes and No.</hc>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Create file
+
+Should I create a file named notes.txt?
+
+❯ 1. Yes
+     Create notes.txt
+  2. No
+     Don't create it
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

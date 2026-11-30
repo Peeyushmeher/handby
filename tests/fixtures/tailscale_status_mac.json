@@ -1,0 +1,20 @@
+{
+  "Version": "1.102.2-t6cac91817-g6ff0ddc72",
+  "BackendState": "Running",
+  "TailscaleIPs": ["fd7a:115c:a1e0::1"],
+  "Self": {"ID": "n1", "HostName": "mac", "OS": "macOS", "TailscaleIPs": ["fd7a:115c:a1e0::1"],
+           "Addrs": ["203.0.113.10:41641", "192.168.2.99:41641"], "CurAddr": "", "Relay": "tor",
+           "Online": true, "Active": false},
+  "Peer": {
+    "nodekey:a": {"ID": "n2", "HostName": "pc", "OS": "windows", "TailscaleIPs": ["fd7a:115c:a1e0::7"],
+                  "Addrs": null, "CurAddr": "198.51.100.20:43385", "Relay": "tor", "PeerRelay": "",
+                  "Online": true, "Active": true, "LastHandshake": "2026-11-28T12:43:47.246954-05:00",
+                  "RxBytes": 1, "TxBytes": 1},
+    "nodekey:b": {"ID": "n3", "HostName": "iphone", "OS": "iOS", "TailscaleIPs": ["fd7a:115c:a1e0::9"],
+                  "Addrs": null, "CurAddr": "", "Relay": "tor", "PeerRelay": "",
+                  "Online": true, "Active": false, "LastHandshake": "0001-01-01T00:00:00Z", "RxBytes": 0, "TxBytes": 0},
+    "nodekey:c": {"ID": "n4", "HostName": "old-iphone", "OS": "iOS", "TailscaleIPs": ["fd7a:115c:a1e0::b"],
+                  "Addrs": null, "CurAddr": "", "Relay": "", "PeerRelay": "",
+                  "Online": false, "Active": false, "LastHandshake": "0001-01-01T00:00:00Z", "RxBytes": 0, "TxBytes": 0}
+  }
+}

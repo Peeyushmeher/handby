@@ -1,0 +1,32 @@
+{
+  "claude": {
+    "first": ["claude", "-p", "--dangerously-skip-permissions", "--disallowedTools", "AskUserQuestion", "--session-id", "{session}", "--output-format", "stream-json", "--verbose"],
+    "next": ["claude", "-p", "--dangerously-skip-permissions", "--disallowedTools", "AskUserQuestion", "--resume", "{session}", "--output-format", "stream-json", "--verbose"],
+    "stdin": true, "capture_reply": false, "events": "claude", "rules_file": "CLAUDE.md", "status": "verified"
+  },
+  "codex": {
+    "first": ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-"],
+    "next": ["codex", "exec", "resume", "--last", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-"],
+    "stdin": true, "capture_reply": true, "rules_file": "AGENTS.md", "status": "verified"
+  },
+  "gemini": {
+    "first": ["gemini"],
+    "next": ["gemini", "--resume", "latest"],
+    "stdin": true, "capture_reply": false, "rules_file": "GEMINI.md", "status": "experimental"
+  },
+  "aider": {
+    "first": ["aider", "--message-file", "{message_file}", "--yes-always", "--read", "CONVENTIONS.md"],
+    "next": ["aider", "--message-file", "{message_file}", "--yes-always", "--read", "CONVENTIONS.md"],
+    "stdin": false, "capture_reply": true, "rules_file": "CONVENTIONS.md", "status": "experimental"
+  },
+  "opencode": {
+    "first": ["opencode", "run"],
+    "next": ["opencode", "run", "--continue"],
+    "stdin": true, "capture_reply": false, "rules_file": "AGENTS.md", "status": "experimental"
+  },
+  "custom": {
+    "first": [],
+    "next": [],
+    "stdin": true, "capture_reply": true, "rules_file": "AGENTS.md", "status": "experimental"
+  }
+}

@@ -1,0 +1,10 @@
+# helper_macos_arm64, Python 3.13: the safety helper's packages only (P6). The same lines as macos_arm64.txt (a test checks);
+# the set is what `pip install --dry-run cryptography==50.0.2 qrcode==8.2` resolves for this platform. Used with --require-hashes.
+cffi==2.1.1 \
+    --hash=sha256:19ee6127ee34de7d83ce3d371ebc5ed91addbdcc39f9ab15ce4eb35a4e534971
+cryptography==50.0.2 \
+    --hash=sha256:fa8f5efb344d6908a1ce62f4a24e2e5780f825d6f53f5f50ec5ffacac72936cb
+pycparser==3.12 \
+    --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+qrcode==8.2 \
+    --hash=sha256:16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f

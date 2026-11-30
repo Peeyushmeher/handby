@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(hc:*)",
+      "Bash(herdr-app:*)",
+      "Bash(python -c:*)",
+      "Read({{home_glob}})",
+      "Edit({{roster}})",
+      "Write({{roster}})",
+      "Bash(speak:*)",
+      "Bash(show:*)"
+    ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {"hooks": [{"type": "command", "command": "{{python}}", "args": ["{{hook}}"], "timeout": 10}]}
+    ],
+    "PostToolUse": [
+      {"hooks": [{"type": "command", "command": "{{python}}", "args": ["{{hook}}"], "timeout": 10}]}
+    ]
+  }
+}

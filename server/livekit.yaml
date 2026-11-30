@@ -1,0 +1,14 @@
+# Keys come from LIVEKIT_KEYS; node_ip and bind_addresses come from
+# BV_TAILSCALE_IP via --node-ip / --bind in start-voice.cmd (yaml can't read env vars).
+port: 7880
+rtc:
+  # 0 = no ICE-over-TCP fallback listener (UDP only; default would be 7881)
+  tcp_port: 0
+  port_range_start: 50000
+  port_range_end: 50100
+  use_external_ip: false
+  # replaces livekit-server's built-in Google/Twilio STUN list handed to every client (the phone)
+  stun_servers: ["127.0.0.1:3478"]
+  # only offer the Tailscale adapter (plus loopback) as ICE candidates
+  interfaces:
+    includes: [Tailscale]

@@ -1,0 +1,49 @@
+{
+ "address": "t10t",
+ "argv": [
+  "powershell.exe",
+  "-NoExit",
+  "-Command",
+  "$global:__hc_prompt = $function:prompt; function global:prompt { $p = & $global:__hc_prompt; $l = $ExecutionContext.SessionState.Path.CurrentLocation; if ($l.Provider.Name -eq 'FileSystem') { try { [Environment]::CurrentDirectory = $l.ProviderPath } catch {} }; $p }"
+ ],
+ "cols": 120,
+ "created_ms": 1795878703355,
+ "cwd": "C:\\Users\\user\\o170-L3-wt",
+ "die_with_parent": false,
+ "exit_code": null,
+ "finished_ms": null,
+ "foreground": {
+  "argv": [
+   "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+   "-NoExit",
+   "-Command",
+   "$global:__hc_prompt = $function:prompt; function global:prompt { $p = & $global:__hc_prompt; $l = $ExecutionContext.SessionState.Path.CurrentLocation; if ($l.Provider.Name -eq 'FileSystem') { try { [Environment]::CurrentDirectory = $l.ProviderPath } catch {} }; $p }"
+  ],
+  "cwd": "C:\\Users\\user\\o170-L3-wt",
+  "name": "powershell.exe",
+  "pid": 18936
+ },
+ "identity": "ghostty",
+ "keep": true,
+ "labels": {
+  "herdr.space": "sp6a7f30006dfd6cf3ab6b747790c8c73b",
+  "herdr.tab": "tb-hb-review-2",
+  "where": "boss / 22"
+ },
+ "name": "hb-review-2",
+ "notify": true,
+ "parent": "t106",
+ "pid": 18936,
+ "reason": null,
+ "reported": false,
+ "rm": false,
+ "rows": 40,
+ "screen": "exact",
+ "signal": null,
+ "state": "live",
+ "status": null,
+ "status_ms": 1795904274171,
+ "template": null,
+ "title": "",
+ "turn": 6
+}

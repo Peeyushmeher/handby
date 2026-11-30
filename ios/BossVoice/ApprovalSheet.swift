@@ -1,0 +1,66 @@
+import SwiftUI
+
+/// O-0139: "Approve with Face ID" / "Refuse". Shows the request exactly as signed (ApprovalCard = the payload).
+struct ApprovalSheet: View {
+    @ObservedObject var center: ApprovalCenter
+    let card: ApprovalCard
+    @State private var error: String?
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Image(systemName: card.action.hasPrefix("payment") ? "creditcard" : "checkmark.shield")
+                    .font(.title2).foregroundStyle(Pebble.accent)
+                Text(card.title).font(Pebble.display(26, .title))
+                Spacer()
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    let left = max(0, Int(card.expiresAt.timeIntervalSince(ctx.date)))
+                    Text("\(left)s").font(Pebble.body(14, .caption).monospacedDigit()).foregroundStyle(Pebble.soft)
+                        .onChange(of: left) { _, l in if l == 0 { center.close(card.id) } }
+                        .accessibilityLabel("\(left) seconds left")
+                }
+            }
+            if !card.summary.isEmpty { Text(card.summary).font(Pebble.body(19, .title3)) }
+            if !card.params.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(card.params, id: \.0) { p in
+                        HStack(alignment: .top) {
+                            Text(p.0).foregroundStyle(Pebble.soft).frame(width: 90, alignment: .leading)
+                            Text(p.1).textSelection(.enabled)
+                        }.font(Pebble.body(15, .callout))
+                    }
+                }
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Pebble.btn))
+            }
+            Text("Asked by \(card.pc.isEmpty ? "your computer" : card.pc)."
+                 + (card.needsFaceID ? " Approving needs Face ID." : " The picture is in your inbox."))
+                .font(Pebble.body(13, .caption)).foregroundStyle(Pebble.soft)
+            if let error = error ?? (card.needsFaceID ? center.keyProblem : nil) {
+                Text(error).font(Pebble.body(14, .callout)).foregroundStyle(Pebble.accent)
+            }
+            Spacer(minLength: 0)
+            Button {
+                busy = true
+                Task { error = await center.approve(card); busy = false }
+            } label: {
+                Label(card.needsFaceID ? "Approve with Face ID" : "Yes, that's right",
+                      systemImage: card.needsFaceID ? "faceid" : "checkmark")
+                    .frame(maxWidth: .infinity).padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent).tint(Pebble.ok).disabled(busy || (card.needsFaceID && center.signer == nil))
+            Button(role: .destructive) {
+                Task { await center.deny(card) }
+            } label: {
+                Text(card.needsFaceID ? "Refuse" : "No").frame(maxWidth: .infinity).padding(.vertical, 6)
+            }
+            .buttonStyle(.bordered).disabled(busy)
+        }
+        .padding(24)
+        .foregroundStyle(Pebble.ink)
+        .background(Pebble.bg.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled()  // answer it: approve or refuse
+    }
+}

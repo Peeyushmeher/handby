@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{app}}</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox='0 0 64 64'%3E%3Cdefs%3E%3CradialGradient id='o' cx='.3' cy='.28' r='.85'%3E%3Cstop offset='0' stop-color='%23FDE074'/%3E%3Cstop offset='.25' stop-color='%23FFC858'/%3E%3Cstop offset='.55' stop-color='%23FF8C41'/%3E%3Cstop offset='.9' stop-color='%23FB724B'/%3E%3C/radialGradient%3E%3CradialGradient id='g'%3E%3Cstop offset='.78' stop-color='%237A3520'/%3E%3Cstop offset='1' stop-color='%237A3520' stop-opacity='0'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='%23090808'/%3E%3Ccircle cx='32' cy='32' r='31' fill='url%28%23g%29'/%3E%3Ccircle cx='32' cy='32' r='25' fill='url%28%23o%29'/%3E%3C/svg%3E">
+<style>
+{{fonts}}
+/* O-0207 brand tokens (.boss/o0207/brand/tokens.css, sampled from the orb logo; shared with the phone app and the
+   website). Every colour on this page is one of these: a new palette is a value swap here. Fraunces titles, DM Sans
+   text. Coral text: --accd on paper, --acc on night (--coral). Text or symbols on --acc use --onacc (white fails). */
+:root{color-scheme:light dark;--orb-highlight:#fde074;--orb-amber:#ffc858;--orb-orange:#ff8c41;--orb-coral:#fb724b;--orb-glow:#7a3520;--orb-night:#090808;
+ --orb-gradient:radial-gradient(circle at 30% 28%,var(--orb-highlight) 0%,var(--orb-amber) 22%,var(--orb-orange) 50%,var(--orb-coral) 82%);
+ --bg:#f5f1ea;--card:#fffaf3;--fg:#221d19;--mut:#6e655d;--line:#e7dfd3;--btn:#ebe4d9;--acc:#fb724b;--accd:#b5401c;--link:#a93e1e;
+ --ok:#36714f;--bad:#b83a20;--opt:#8c847c;--onacc:#090808;--coral:var(--accd);--qrbg:#ffffff;--orbg:40%;--orbr:22%;--orbb:.35}
+@media (prefers-color-scheme:dark){:root{--bg:#090808;--card:#1a1311;--fg:#f7ede3;--mut:#a8988b;--line:#2d201a;--btn:#241a16;
+ --acc:#fb724b;--accd:#b5401c;--link:#ff9a6b;--ok:#6fae8c;--bad:#ff7a5c;--opt:#857b73;--onacc:#090808;--coral:var(--acc);--orbg:55%;--orbr:0%;--orbb:.6}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.55 "DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
+h1,h2{font-family:Fraunces,Georgia,serif;font-weight:500;letter-spacing:-.01em}
+header{max-width:960px;margin:0 auto;padding:20px 20px 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:30px}.sp{flex:1}
+body:not([data-scr=talk]) header#bar{position:sticky;top:0;z-index:5;background:var(--bg);padding-bottom:14px;margin-bottom:6px;
+ border-bottom:1px solid var(--line);border-image:linear-gradient(var(--line),var(--line)) 0 0 1 0/0 0 1px 0/0 100vmax;
+ box-shadow:0 0 0 100vmax var(--bg);clip-path:inset(0 -100vmax)}  /* the band spans the window; Stop and Back never scroll away */
+body[data-scr=sec] header#bar,body[data-scr=sec] main,body[data-scr=setup] header#bar,body[data-scr=setup] main{max-width:720px}
+body:not([data-scr=talk]) #ttl::before{content:"";display:inline-block;width:.62em;height:.62em;border-radius:50%;margin-right:12px;
+ background:var(--orb-gradient);box-shadow:0 0 10px color-mix(in srgb,var(--orb-orange) var(--orbg),transparent)}
+#back,#kpill,#gear{flex:none;white-space:nowrap}
+/* O-0208: one page, one screen at a time (#talk, #settings, #settings/<id>, #setup). The router adds body.r: if the
+   script fails, nothing is hidden and the old long page shows (review edit 17). */
+body.r #talk:not(.scr-on),body.r #settings:not(.scr-on),body.r main>:not(.scr-on),body.r #permissions:not(.scr-on),body.r #phones:not(.scr-on){display:none}
+body[data-scr=talk] main,body[data-scr=settings] main{display:none}
+body[data-scr=talk] #ttl,body.r main>section>h2{position:absolute;left:-9999px}
+body[data-scr=talk] #kpill,body[data-scr=sec] #gear,body[data-scr=settings] #gear{display:none}
+body[data-scr=settings] #chip,body[data-scr=sec] #chip{display:none}body[data-scr=settings] header#bar{max-width:620px}
+body:has(#permissions.scr-on) #kpill{background:var(--btn);color:var(--fg)}  /* the screen has its own big Stop */
+@media (max-width:600px){header#bar{flex-wrap:nowrap}body:not([data-scr=talk]) #chip{display:none}h1#ttl{font-size:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}}
+.pill[hidden]{display:none}
+.pill{display:inline-flex;align-items:center;min-height:40px;padding:6px 14px;border-radius:999px;background:var(--btn);color:var(--fg);text-decoration:none;font-weight:600;font-size:14px}
+.cb{width:40px;height:40px;border-radius:50%;background:var(--btn);color:var(--fg);display:grid;place-items:center}.cb svg{width:20px;height:20px}
+button.sm{padding:6px 14px;font-size:14px;min-height:40px}
+#settings{max-width:620px;margin:0 auto;padding:18px 20px 40px}
+.gl{margin:18px 0 6px 18px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.grp{background:var(--card);border:1px solid var(--line);border-radius:22px;overflow:hidden}
+section,.grp,.pc,.stp{box-shadow:0 1px 3px color-mix(in srgb,var(--fg) 5%,transparent)}#permissions,#phones{box-shadow:none}
+.grp a{display:flex;align-items:center;gap:14px;padding:14px 18px;border-bottom:1px solid var(--line);color:var(--fg);text-decoration:none}
+.grp a:last-child{border:0}.grp a:hover,.grp a:focus-visible{background:var(--btn)}.grp a.bad{color:var(--bad)}.grp a.bad::before{content:"";width:10px;flex:none}
+.grp a .v{margin-left:auto;color:var(--mut);font-size:14px;text-align:right}.grp a .v::after{content:"  \203A";font-size:18px}
+/* Talk: a column the height of the window; the round controls stay at the bottom so Stop shows at the Mac's 520x480
+   minimum (edit 14); the orb shrinks with the height. */
+#talk{max-width:680px;margin:0 auto;padding:4px 20px 0;text-align:center;min-height:calc(100vh - 64px);display:flex;flex-direction:column}
+#talk .mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:8px 0}
+#talk .reply,#talk .banner,#talk #vpcoff{width:100%;max-width:560px}
+/* The orb: the logo's gradient (--orb-gradient) on a glow, like the phone's Orb.swift. data-s: off (grey, still),
+   idle (slow breathe), listen (the mic is open: bigger, faster), think (the highlight turns). */
+.orb{--o:min(220px,26vh);width:var(--o);height:var(--o);flex:none;border-radius:50%;position:relative;margin:6px 0 10px;
+ background:var(--orb-gradient);box-shadow:0 0 0 calc(var(--o)*.07) color-mix(in srgb,var(--orb-amber) var(--orbr),transparent),
+ 0 0 calc(var(--o)*var(--orbb)) color-mix(in srgb,var(--orb-orange) var(--orbg),transparent);animation:breathe 4.5s ease-in-out infinite}
+.orb::after{content:"";position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 30% 28%,color-mix(in srgb,var(--orb-highlight) 70%,transparent) 0,transparent 38%)}
+.orb[data-s=off]{filter:grayscale(1) opacity(.55);animation:none;box-shadow:none}
+.orb[data-s=listen]{animation:listen 1.4s ease-in-out infinite}
+.orb[data-s=think]::after{animation:turn 2.4s linear infinite}
+@keyframes breathe{50%{transform:scale(1.03)}}
+@keyframes listen{50%{transform:scale(1.07);box-shadow:0 0 0 calc(var(--o)*.12) color-mix(in srgb,var(--orb-coral) var(--orbr),transparent),
+ 0 0 calc(var(--o)*var(--orbb)*1.3) color-mix(in srgb,var(--orb-orange) var(--orbg),transparent)}}
+@keyframes turn{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.orb,.orb::after{animation:none!important}}
+.title{font-family:Fraunces,Georgia,serif;font-weight:500;font-size:34px;line-height:1.15;margin:4px 0 0}
+.det{color:var(--mut);margin:6px 0 0}
+.reply{background:var(--card);border-radius:26px;padding:16px 18px;margin-top:16px;text-align:left}
+#vreply{margin:0;white-space:pre-wrap}#vreply:empty::before{content:"Nothing yet. What the agent says back will show here.";color:var(--mut)}
+.lbl{margin:0 0 6px;font:600 12px/1.4 "DM Sans",system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.banner{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin-top:12px;padding:12px 16px;border-radius:18px;color:var(--fg);text-decoration:none;
+ background:color-mix(in srgb,var(--acc) 14%,transparent)}.banner[hidden]{display:none}.banner:hover{background:color-mix(in srgb,var(--acc) 22%,transparent)}
+.ctl{display:flex;justify-content:center;gap:26px;flex-wrap:wrap;padding:24px 0 18px;position:sticky;bottom:0;background:var(--bg)}
+/* RoundControl (ios Pebble.swift): a 64 px circle and a caption */
+button.rc{display:flex;flex-direction:column;align-items:center;gap:8px;padding:0;background:none;color:var(--mut);font-size:13px;font-weight:500;min-width:72px}
+button.rc i{width:64px;height:64px;border-radius:50%;background:var(--btn);color:var(--fg);display:grid;place-items:center;transition:transform .15s}
+button.rc i svg{width:24px;height:24px}button.rc:hover{filter:none}button.rc:hover:not(:disabled) i{transform:scale(1.05)}
+button.rc.hot i{background:var(--acc);color:var(--onacc);box-shadow:0 0 0 7px color-mix(in srgb,var(--acc) 22%,transparent)}
+button.rc.stop i{background:var(--fg);color:var(--bg)}
+button.rc:not(.stop):not(.hot) i{background:var(--card);box-shadow:inset 0 0 0 1.5px var(--acc)}
+button.rc:disabled{background:none;color:var(--opt)}button.rc:disabled i{background:var(--btn);color:var(--opt)}
+button.rc:focus-visible{outline:none}button.rc:focus-visible i{outline:3px solid var(--acc);outline-offset:3px}
+@media (max-height:560px){.title{font-size:26px}.reply{padding:10px 14px}.ctl{padding:10px 0}
+ .orb{--o:min(110px,18vh);margin:0 0 6px}.reply .lbl{display:none}.reply{margin-top:10px}.banner{margin-top:8px;padding:8px 14px}
+ #talk{min-height:0;height:calc(100vh - 64px)}#talk .mid{overflow:auto;min-height:0;padding:18px 0 4px;justify-content:safe center}
+ .orb{box-shadow:0 0 calc(var(--o)*.22) color-mix(in srgb,var(--orb-orange) var(--orbg),transparent)}  /* a glow the scroller doesn't clip */
+ @keyframes listen{50%{transform:scale(1.07);box-shadow:0 0 calc(var(--o)*.26) color-mix(in srgb,var(--orb-orange) var(--orbg),transparent)}}}  /* only the middle scrolls */
+@media (max-height:560px) and (max-width:600px){#apban span:nth-of-type(1){display:none}}  /* the banner stays one line */
+#vmicpick{display:block;margin-top:14px}#vmicpick[hidden],.rc[hidden]{display:none}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:var(--btn);font-size:14px;font-weight:500;min-height:40px}
+button[data-agent]:disabled{display:none}
+a{color:var(--link)}
+main{max-width:960px;margin:0 auto;padding:16px 20px 40px;display:grid;gap:16px}
+/* the Setup screen (no phone paired yet): the 3 phone steps first, then Claude sign-in and Status only if they need you */
+body[data-scr=setup] #phones{order:-1}body[data-scr=setup] #showall{order:9;text-align:center;margin:0}
+body[data-scr=setup] #status:not(.need){display:none}
+#phones{background:none;border:0;padding:0;display:grid;gap:12px}
+.stp{display:grid;grid-template-columns:40px 1fr auto;gap:16px;align-items:center;padding:16px 20px;background:var(--card);border:1px solid var(--line);border-radius:22px}
+@media (max-width:600px){body[data-scr=setup] #chip{display:inline-flex;padding:6px 10px}body[data-scr=setup] #chipt{position:absolute;left:-9999px}}
+.stp>.step{align-self:start;line-height:1}
+#cardform{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px;align-items:center}#cardform label{display:contents}
+#cardform input{width:100%;min-width:0}#cname{grid-column:span 2}
+@media (prefers-color-scheme:dark){#pend button{box-shadow:inset 0 0 0 1px var(--line)}}
+.stp b{display:block}.stp a{white-space:nowrap}.stp .row{margin-top:10px}
+.step{font-family:Fraunces,Georgia,serif;font-size:32px;line-height:1;font-weight:500;color:var(--coral)}
+@media (max-width:600px){.stp{grid-template-columns:32px 1fr}.stp>:nth-child(3){grid-column:2}}
+section{background:var(--card);border-radius:22px;padding:24px;border:1px solid var(--line);scroll-margin-top:12px}
+h2{margin:0 0 14px;font-size:22px}
+#qr svg{width:140px;max-width:100%;height:auto;display:block;margin:0 auto;background:var(--qrbg);border-radius:16px;padding:6px}
+#qr p{text-align:center;color:var(--mut);font-size:14px;margin:0}
+.qrs svg{width:140px;height:auto;display:block;margin:0;background:var(--qrbg);border-radius:12px;padding:4px}
+.paired{font-family:Fraunces,Georgia,serif;font-size:22px;text-align:center;padding:16px 0}
+ul.st{list-style:none;padding:0;margin:0}
+ul.st li{display:flex;gap:12px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)}
+ul.st li:last-child{border:0}
+.dot{width:10px;height:10px;border-radius:50%;flex:none;transform:translateY(-1px)}
+.y{background:var(--ok)}.n{background:var(--acc)}.o{background:transparent;border:2px solid var(--opt)}
+.grow{flex:1;min-width:0}.mut{color:var(--mut);font-size:14px}
+button{font:inherit;font-weight:600;padding:10px 20px;border-radius:999px;border:0;background:var(--acc);color:var(--onacc);cursor:pointer}
+button:hover{filter:brightness(1.08)}
+button.ghost{background:var(--btn);color:var(--fg);padding:6px 14px;font-size:14px;font-weight:500}
+button:disabled{opacity:1;background:var(--btn);color:var(--opt);cursor:not-allowed;filter:none}
+button.kill{background:var(--fg);color:var(--bg)}
+button.danger{background:transparent;color:var(--bad);border:1px solid var(--bad)}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input,select{font:inherit;padding:7px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+#dg{min-width:16em}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:center}
+code{font-size:13px;background:var(--btn);padding:2px 6px;border-radius:6px;word-break:break-all}
+ol{padding-left:22px;margin:0}li{margin:5px 0}
+.off{display:inline-flex;align-items:center;gap:7px;color:var(--mut);font-weight:600}.off::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--opt)}
+#msg{max-width:640px;margin:14px auto 0;padding:10px 16px;border-radius:14px;background:var(--btn);color:var(--fg);font-weight:500;text-align:center}#msg:empty{display:none}
+.sr{position:absolute;left:-9999px}.nw{white-space:nowrap}
+h3{margin:24px 0 8px;font:500 20px/1.3 Fraunces,Georgia,serif}
+#permissions{max-width:680px;width:100%;margin-inline:auto;background:none;border:0;padding:0;display:grid;gap:16px}
+.pc{background:var(--card);border-radius:22px;padding:20px 24px;border:1px solid var(--line)}.pc h3{margin-top:0}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600}select{padding:4px 8px}
+.off.on{color:var(--fg)}.off.on::before{background:var(--acc)}#ks::before{background:var(--ok)}#ks.on::before{background:var(--acc)}
+#dkbtn:disabled,#savetiers:disabled{display:none}#savetiers:not(:disabled){background:var(--acc);color:var(--onacc)}
+table{border-radius:8px;overflow:hidden}section p.mut{max-width:70ch}#devs:empty{display:none}
+details{margin-top:10px}summary{cursor:pointer;color:var(--mut);font-size:14px}
+@media (max-width:600px){#audit th:nth-child(n+3),#audit td:nth-child(n+3){display:none}#dg{min-width:0;width:100%}
+ button.ghost,select{min-height:40px}}
+</style></head><body>
+<header id="bar"><a id="back" class="pill" href="#talk" hidden>&lsaquo; Talk</a><h1 id="ttl">{{app}}</h1>
+<span class="chip" id="chip"><span class="dot o" aria-hidden="true"></span><span id="chipt">Checking…</span></span><span class="sp"></span>
+<button id="kpill" type="button" class="kill sm">Stop agent</button>
+<a id="gear" class="cb" href="#settings" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></a></header>
+<p id="msg" role="status" aria-live="polite"></p>
+<div id="talk" class="scr" aria-labelledby="herot">
+ <div class="mid"><div id="orb" class="orb" data-s="off" aria-hidden="true"></div>
+  <p id="herot" class="title" aria-live="polite">Checking…</p><p id="herod" class="det" aria-live="polite"></p>
+  <div id="vcard" class="reply" hidden><h2 class="lbl">Last reply</h2><p id="vreply" aria-live="polite"></p></div>
+  <a id="apban" class="banner" href="#settings/permissions" hidden><b id="apbant"></b><span class="mut">Face ID on your phone, or Refuse here</span><span class="sp"></span><span class="mut">Open &rsaquo;</span></a>
+  <p id="vpcoff" class="det" hidden>Talking on this computer is off. To turn it on, add <code>"pc_voice": true</code> to <code>config.json</code> in your {{app}} folder, then run <code>{{slug}} restart</code>.</p></div>
+ <div class="ctl">
+  <button id="vmic" type="button" class="rc" aria-pressed="false" hidden><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></i><span id="vmicl">Talk here</span></button>
+  <button id="vtake" type="button" class="rc" hidden><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></i>Take over</button>
+  <button id="vphone" type="button" class="rc" hidden><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></i>Use phone</button>
+  <button id="tstop" type="button" class="rc stop" disabled><i><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg></i><span id="tstopl">Stop agent</span></button></div>
+ <label id="vmicpick" class="mut" hidden>Microphone <select id="vmicsel"></select></label>
+</div>
+<div id="settings" class="scr">
+ <p class="gl">This computer</p><div class="grp">
+  <a id="row-status" href="#settings/status"><span class="dot o" aria-hidden="true"></span>Status<span class="v"></span></a>
+  <a id="row-phones" href="#settings/phones"><span class="dot o" aria-hidden="true"></span>Phones &amp; setup<span class="v"></span></a>
+  <a id="row-agent" href="#settings/agent"><span class="dot o" aria-hidden="true"></span>Agent<span class="v"></span></a></div>
+ <p class="gl">Safety</p><div class="grp">
+  <a id="row-permissions" href="#settings/permissions"><span class="dot o" aria-hidden="true"></span>Permissions<span class="v"></span></a></div>
+ <p class="gl">More</p><div class="grp">
+  <a id="row-teach" href="#settings/teach"><span class="dot o" aria-hidden="true"></span>Teach it once<span class="v"></span></a>
+  <a id="row-calls" href="#settings/calls"><span class="dot o" aria-hidden="true"></span>Phone calls<span class="v"></span></a>
+  <a id="row-uninstall" href="#settings/uninstall" class="bad">Uninstall {{app}}<span class="v"></span></a></div>
+</div>
+<main>
+
+<section id="status" aria-labelledby="h-st"><h2 id="h-st">Status</h2><ul class="st" id="st"><li>Checking…</li></ul>
+<details><summary>Technical details</summary><ul class="st" id="st2"></ul></details>
+<form id="dgform" class="row"><label for="dg">Deepgram API key <span class="mut">(speech-to-text: <a href="{{deepgram}}" target="_blank" rel="noopener">make a free key</a>, then paste it here)</span></label>
+<input id="dg" type="password" autocomplete="off" spellcheck="false" >
+<button type="submit" class="ghost">Save key</button></form></section>
+
+<section id="phones" aria-labelledby="h-ph"><h2 id="h-ph">Phones</h2>
+<div class="stp"><span class="step">1</span><div><b>Tailscale</b> <span class="mut">lets your phone reach this PC safely from anywhere, not just on home Wi-Fi. Scan, install (<a href="{{tailscale}}" target="_blank" rel="noopener">App Store</a>), log in with the same account as this PC.</span></div><div class="qrs">{{qr_tailscale}}</div></div>
+<div class="stp"><span class="step">2</span><div><b>{{app}} Voice</b> <span class="mut">Scan, install (<a href="{{link}}" target="_blank" rel="noopener">TestFlight</a>).</span></div><div class="qrs">{{qr_app}}</div></div>
+<div class="stp"><span class="step">3</span><div><b>Pair</b> <span class="mut">Scan this code with the iPhone Camera and tap the banner. A code works once, for 10 minutes. Pairing a new phone replaces the old one.</span>
+<div class="row"><button id="repair" type="button">Pair a phone: show a code</button></div><ul class="st" id="devs"></ul></div>
+<div id="qr" aria-live="polite"><p>Loading…</p></div></div></section>
+<p id="showall"><a href="#settings">All settings</a></p>
+
+<section id="agent" aria-labelledby="h-ag"><h2 id="h-ag">Agent</h2>
+<p>Now: <b id="agnow">…</b></p>
+<details><summary>Agent folder</summary><p class="mut">Folder: <code id="agdir"></code></p></details>
+<ul class="st" id="agents"></ul>
+<p><b>The agent has full access to this computer:</b> it can read, change and delete your files and run any command, and anyone who can talk through your paired phone can ask it to.</p>
+<p class="mut">Switching restarts {{app}} (the phone reconnects by itself in a few seconds).</p></section>
+
+<section id="permissions" aria-labelledby="h-pm"><h2 id="h-pm">Permissions</h2>
+<div class="pc"><h3>Waiting for your answer</h3><ul class="st" id="pend"></ul></div>
+<div class="pc"><h3>Kill switch</h3>
+<div class="row" style="margin-top:0"><span id="ks" class="off">…</span><button id="stopall" type="button" class="kill">Stop the agent now</button></div>
+<p class="mut">Same as Stop on the phone or saying "stop stop stop": the agent is stopped, every waiting approval is refused, and nothing new is approved until you resume.</p></div>
+<div class="pc"><h3>Computer control</h3>
+<div class="row" style="margin-top:0"><span id="dkst" class="off">Off</span><button id="dkbtn" type="button" class="ghost">Turn on</button></div>
+<p class="mut" id="dknote">Lets the agent see the screen and use the mouse, keyboard, apps and browser (Mac only). Turning it on needs Face ID on your phone once; after that only payments, password fills and big risky actions ask again. Stop halts it at once. Only this page can turn it on.</p></div>
+<div class="pc"><h3>Admin actions by voice</h3>
+<div class="row" style="margin-top:0"><span class="off" id="admin">off</span></div>
+<p class="mut">Install apps for all users, change system settings. Off until the phone-signed approval is wired to the admin helper.</p></div>
+<div class="pc"><h3>Spending caps</h3>
+<form id="capform" class="row" style="margin-top:0"><label>Per order <input id="capo" inputmode="decimal" size="7" placeholder="none"></label>
+<label>Per day <input id="capd" inputmode="decimal" size="7" placeholder="none"></label><button type="submit" class="ghost">Save caps</button></form>
+<p class="mut">Optional, off when empty. A purchase over a cap is refused without asking. Every purchase still needs Face ID on your phone, whatever the caps.</p></div>
+<div class="pc"><h3>Saved card (for shops with no saved card)</h3>
+<ul class="st" id="cards"></ul>
+<form id="cardform" class="row" autocomplete="off"><label>Card number <input id="cnum" inputmode="numeric" autocomplete="off" size="19"></label>
+<label>Expiry <input id="cexp" placeholder="MM/YY" size="5" autocomplete="off"></label><label>Name on card <input id="cname" size="16" autocomplete="off"></label><button type="submit" class="ghost">Save card</button></form>
+<p class="mut">Better: use the card saved in the shop's own account, and {{app}} never holds a number. A card saved here goes into this computer's password store (Keychain / Credential Manager), never into {{app}}'s files, and is typed into a checkout only after you approve that payment with Face ID. The security code is never saved. Limit: the AI runs as you on this computer, so this keeps the number out of its messages but can't fully hide it from a misbehaving AI.</p></div>
+<div class="pc"><h3>Who must say yes</h3>
+<p class="mut">Auto = no question. Voice = say "yes" and the word it gives you. Phone = Face ID on the phone card. Computer only = never from the phone: do it yourself here. Changes can only be made on this computer, and your phone is told about every change.</p>
+<table id="tiers"><thead><tr><th scope="col">Action</th><th scope="col">Needs</th></tr></thead><tbody></tbody></table>
+<div class="row"><button id="savetiers" type="button" class="ghost" disabled>Save</button></div>
+<details><summary>Settings file</summary><p class="mut">File: <code id="polfile"></code></p></details></div>
+<div class="pc"><h3>Audit log <span class="mut" id="auditok"></span></h3>
+<table id="audit"><thead></thead><tbody></tbody></table>
+<div class="row" style="margin-top:8px"><button id="auditmore" type="button" class="ghost" hidden>Show more</button></div></div></section>
+
+<section id="claudein" aria-labelledby="h-ci" hidden><h2 id="h-ci">Sign in to Claude</h2>
+<p>Your AI (Claude Code) is installed but not signed in yet. Click the button: a browser window opens, sign in with your Claude account (Pro or Max), then come back here.</p>
+<div class="row"><button id="claudebtn" type="button">Sign in to Claude</button></div></section>
+
+<section id="teach" aria-labelledby="h-te"><h2 id="h-te">Teach it once</h2>
+<p id="recbanner" class="paired" hidden>● Recording the screen</p>
+<p class="mut">Do a task once while {{app}} watches, saying out loud what you're doing. Then it asks you why (where the numbers come from, who the names are, what changes each time) and can do it alone next time. Say "pause" to stop recording for a moment, "I'm done" to finish. Password and card screens are skipped. Recordings stay on this computer; delete them any time. When the AI looks at a frame, that image goes to its AI service like any screenshot it reads.</p>
+<form id="teachform" class="row"><label>Task name <input id="tname" placeholder="payment sheet" size="20"></label><button type="submit" id="teachbtn" class="ghost">Start watching</button></form>
+<ul class="st" id="skills"></ul></section>
+
+<section id="calls" aria-labelledby="h-ca"><h2 id="h-ca">Phone calls</h2>
+<p class="mut">{{app}} can phone a restaurant, a doctor's office or a shop for you and tell you on your phone how it went. Calls go through a calls service, so you need no phone account of your own. Paste the invite code you were given and your mobile number: the service then rings your mobile once to confirm the number is yours.</p>
+<ul class="st" id="callst"></ul>
+<form id="callform" class="row" autocomplete="off"><label>Invite code <input id="cinv" size="24" autocomplete="off"></label>
+<label>Your mobile <input id="cmob" placeholder="+14165550123" inputmode="tel" size="14"></label><button type="submit" class="ghost">Set up calls</button></form>
+<p id="callcode" class="paired" hidden></p>
+<div class="row"><button id="callcheck" type="button" class="ghost">Check</button></div></section>
+
+<section id="uninstall" aria-labelledby="h-un"><h2 id="h-un">Uninstall</h2>
+<p class="mut">Removes {{app}} from this computer: the program, its login item, the pairing, keys and voice models. Claude Code, Codex and Tailscale stay.</p>
+<div class="row"><button id="uninstallbtn" type="button" class="danger">Uninstall {{app}}</button></div></section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dot=ok=>`<span class="dot ${ok===null?'o':ok?'y':'n'}" aria-hidden="true"></span><span class="sr">${ok===null?'optional':ok?'OK':'needs attention'}: </span>`;
+const cap=t=>String(t).replace(/^[a-z]/,c=>c.toUpperCase());
+const li=(ok,t,extra='')=>`<li>${dot(ok)}<span class="grow">${cap(t)}</span>${extra}</li>`;
+// Plain words for the approval action ids; an unknown id reads as its words.
+const LBL={read_files:'Read your files',web_search:'Search the web',web_fetch:'Open web pages',read_mail_agent_profile:'Read mail in its own browser',
+ open_app:'Open an app',draft_email:'Write a draft email',send_email:'Send an email',send_message:'Send a message',create_account:'Create an account',
+ start_trial:'Start a free trial',cancel_subscription:'Cancel a subscription',confirm_item:'Confirm what to buy',phone_call:'Make a phone call',
+ install_user_app:'Install an app (just for you)',edit_outside_git:'Change files outside a project',fill_form_no_submit:'Fill in a form (without sending it)',
+ sign_in_existing_session:'Sign in where you are already signed in',admin_install:'Install an app for all users',credential_fill:'Fill in a password',
+ payment_under_cap:'Pay (under your cap)',payment:'Pay for something',bulk_delete:'Delete lots of files',money_transfer:'Send money',
+ desktop_control_on:'Turn on computer control',pair_new_device:'Pair a new phone',resume_agent:'Resume the agent',lower_approval_tiers:'Ask less often',
+ remove_phone:'Remove a phone',delete_outside_workspace:'Delete files outside its folder',change_account_settings:'Change account settings',
+ otp_autofill:'Fill in a one-time code',raise_caps:'Raise the spending caps',change_tiers:'Change who must say yes',enable_admin_helper:'Turn on admin actions',
+ enable_desktop_control:'Allow computer control',reset_primary_email:'Change your main email',export_vault:'Export saved passwords',
+ crypto_or_wire_transfer:'Send crypto or a wire transfer',disable_audit_log:'Turn off the audit log'};
+const lbl=id=>LBL[id]||cap(String(id??'').replace(/_/g,' '));
+const say=t=>{$('#msg').textContent=t};
+// O-0138 final A2: the install's token comes in the URL fragment (#t=...), is kept for this tab only, and goes with
+// every request as a header. Without it the page explains how to open it.
+// O-0172: the desktop app adds &s=<section> to open on one section (Pair a phone).
+// O-0208 edit 6: the fragment can also change after load (the Mac's "Pair a phone" reloads the open window with a
+// new #t=…&s=…, a same-document navigation), so every hashchange stores and strips t= too. t= never goes back into
+// the URL or the history: routes write only #talk / #settings… from the fixed ROUTES table.
+let TOK='';const H={};
+function takeHash(){
+ const h=location.hash,m=h.match(/[#&]t=([\w-]+)/),sec=(h.match(/[#&]s=(\w+)/)||[])[1];
+ if(m){TOK=m[1];try{sessionStorage.setItem('hbt',TOK)}catch(e){}}
+ if(!TOK)try{TOK=sessionStorage.getItem('hbt')||''}catch(e){}
+ H['X-Handby-Token']=TOK;
+ if(m||sec){const r=sec&&ROUTES['settings/'+sec]?'settings/'+sec:'';history.replaceState(null,'',location.pathname+(r?'#'+r:''))}}
+// --- screens (O-0208). A route is only ever a key of this table, never a selector built from the URL. ---
+const SECS=['status','phones','agent','permissions','teach','calls','uninstall'];
+const ROUTES={talk:['talk'],settings:['settings'],setup:['phones','claudein','status','showall']};
+SECS.forEach(x=>ROUTES['settings/'+x]=[x]);
+let cur=null,devs=null;  // devs: how many phones are paired (null = not known yet)
+function show(r){cur=r;const b=document.body;b.classList.add('r');
+ document.querySelectorAll('.scr-on').forEach(e=>e.classList.remove('scr-on'));
+ ROUTES[r].forEach(id=>document.getElementById(id).classList.add('scr-on'));
+ const sec=r.startsWith('settings/');b.dataset.scr=sec?'sec':r;
+ $('#back').hidden=r==='talk'||r==='setup';$('#back').href=sec?'#settings':devs?'#talk':'#setup';
+ $('#back').innerHTML=sec?'&lsaquo; Settings':devs?'&lsaquo; Talk':'&lsaquo; Set up';
+ $('#ttl').textContent=sec?document.getElementById(r.slice(9)).querySelector('h2').textContent:r==='settings'?'Settings':r==='setup'?'Set up {{app}}':'{{app}}';
+ scrollTo(0,0)}
+function auto(){const r=devs?'talk':'setup';history.replaceState(null,'',location.pathname+'#'+r);show(r)}
+// Set up = at least one paired phone (review edit 1: not glance(), which puts "stopped" first).
+function route(){const h=location.hash.slice(1),r=Object.prototype.hasOwnProperty.call(ROUTES,h)?h:null;
+ if(r&&!(r==='talk'&&devs===0)&&!(r==='setup'&&devs))show(r);else if(devs!==null)auto()}
+addEventListener('hashchange',()=>{takeHash();route()});
+async function post(u,body){const r=await fetch(u,{method:'POST',headers:{...H,'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||r.status);return d}
+let devKey=null,shown=false,timer=null,connected=false;
+async function pair(){try{const d=await post('/setup/pair');$('#qr').innerHTML=d.svg;shown=true;repairBtn(true);
+ clearTimeout(timer);timer=setTimeout(pair,9*60*1000)}catch(e){$('#qr').innerHTML='<p>'+esc('Could not make a code: '+e.message)+'</p>';say('Could not make a code: '+e.message)}}
+// Status at a glance: the same rules as the desktop apps' tray / menu-bar item (desktop/app.py SUMMARY_CASES).
+function glance(d){
+ if(!d)return['off','{{app}} is not running','It starts by itself when you log on. To start it now, run handby up.'];
+ if(d.error)return['off',"Can't open {{app}}",d.error];
+ if(d.stopped)return['attn','Agent stopped','Resume it from your phone.'];
+ if(!(d.devices||[]).length)return['attn','Pair your iPhone','Three steps below: install two apps, then scan the code.'];
+ if(d.network&&!d.network[0])return['attn',"Phone can't reach this computer",d.network[1]];
+ if(d.connected)return['ok','Phone connected','Ready to talk.'];
+ return['idle','Ready',d.last_heard?'Phone away · last heard '+d.last_heard:'Phone away right now.']}
+function showGlance(g,d){const ph=d&&!d.error&&(d.devices||[])[0];
+ $('#chipt').textContent=ph?ph.name+' · '+(g[0]==='ok'?'Ready':g[0]==='idle'?'Away':g[1]):g[1];$('#chip .dot').className='dot '+(g[0]==='ok'?'y':g[0]==='attn'?'n':'o');
+ live=!!d&&!d.error;stopUI();VO.update(g,d);if(!live&&cur===null)show('talk')}  // edit 2: no status = Stop reads "Not running"
+function pairedView(devs){$('#qr').innerHTML=`<p class="paired">✓ Paired: ${esc(devs[0].name)}</p>`;repairBtn(false)}
+function repairBtn(code){const b=$('#repair');b.textContent=code?'Get a new code':'Pair a phone: show a code';b.classList.toggle('ghost',code)}
+async function load(){let d;try{const r=await fetch('/setup/status',{headers:H});
+ if(r.status===401){const e={error:'This window has no access key. Open it from the {{app}} icon on your Desktop (or run {{slug}} pair).'};showGlance(glance(e),e);$('#st').innerHTML=li(false,'Open this page from the {{app}} icon on your Desktop (or run <code>{{slug}} pair</code>): this window has no access key.');return}
+ d=await r.json()}catch(e){showGlance(glance(null),null);$('#st').innerHTML=li(false,'{{app}} is not running. Start it with <code>{{slug}} up</code>.');return}
+ connected=d.connected;const n=d.devices.length;devs=n;
+ if(cur===null)route();else if((cur==='talk'&&!n)||(cur==='setup'&&n))auto();  // edit 11: the poll moves only Setup <-> Talk
+ showGlance(glance(d),d);
+ const rows=[li(true,'{{app}} is running')],tech=[],add=(r,t)=>(r[0]?tech:rows).push(li(r[0],t));
+ const cmd=t=>esc((String(t).match(/`([^`]+)`/)||[,''])[1]);
+ add(d.network,esc(d.network[1]));add(d.agent,d.agent[0]?'Agent '+esc(d.agent[1]):`Your AI (${cmd(d.agent[1])}) isn't installed or won't start`);
+ if(d.trust)add(d.trust,d.trust[0]?esc(d.trust[1]):`Claude Code hasn't been told it may work in your agent folder yet: run <code>${cmd(d.trust[1])}</code>`);
+ if('deepgram' in d)rows.push(li(d.deepgram?true:null,d.deepgram?'Deepgram key saved (fast speech-to-text)':'No Deepgram key: speech-to-text runs on this computer (a little slower). Optional: paste a free key below for faster.'));
+ if(d.helper)add(d.helper,d.helper[0]?esc(d.helper[1]):"Safety checks aren't separated from the agent yet: re-run the installer to fix this");
+ if(d.paused)rows.push(li(false,'Speech paused from the phone: replies wait until you tap resume'));
+ $('#st').innerHTML=rows.join('');$('#st2').innerHTML=tech.join('');
+ const stBad=[d.network,d.agent,d.trust,d.helper].some(r=>r&&!r[0]);$('#status').classList.toggle('need',stBad);
+ row('status',!stBad,stBad?'Needs attention':'All good');row('phones',!!n,n?d.devices[0].name:'No phone yet');
+ row('agent',!!(d.agent&&d.agent[0]),cap(d.agent_now.preset));
+ $('#devs').innerHTML=d.devices.length?d.devices.map(v=>li(true,`<b>${esc(v.name)}</b><br><span class="mut">paired ${esc(v.paired)}</span>`,
+   `<button class="ghost" data-rm="${esc(v.id)}" data-name="${esc(v.name)}">Remove</button>`)).join(''):'';
+ const key=d.devices.map(v=>v.id).join();
+ if(devKey===null){devKey=key;if(!d.devices.length)pair();else pairedView(d.devices)}
+ else if(key!==devKey){devKey=key;if(!d.devices.length)pair();else if(shown){shown=false;clearTimeout(timer);pairedView(d.devices)}}
+ $('#agnow').textContent=d.agent_now.preset;$('#agdir').textContent=d.agent_now.folder;
+ $('#agents').innerHTML=d.agents.map(a=>li(a.found,`<b>${esc(a.preset)}</b> <span class="mut">${esc(a.status)}${a.found?'':' · not installed'}</span>`,
+   a.preset===d.agent_now.preset?'<span class="mut">in use</span>':`<button class="ghost" data-agent="${esc(a.preset)}" ${a.found?'':'disabled'}>Use this</button>`)).join('');
+ $('#admin').textContent=cap(d.permissions.admin_actions);
+ perms(d);}
+const TN={0:'Auto',1:'Voice yes',2:'Phone (Face ID)',3:'Computer only'};
+let tiersDirty=false,stopped=false,flipAt=0,live=false,dkOn=false,auditAll=false;
+// Settings list rows: a dot and a short value (the same /setup/status poll)
+function row(id,ok,v){const r=$('#row-'+id);r.querySelector('.dot').className='dot '+(ok===null?'o':ok?'y':'n');r.querySelector('.v').textContent=v}
+// Stop is one tap on every screen: the header pill, the talk screen's round Stop, Permissions › Kill switch. One path,
+// one POST (edit 9: not also {type:'stop'} on the socket, which would stop twice). Edit 10: taps in the second after
+// it flips are ignored, so a double tap on Stop can't send Resume (a Face ID card on the phone).
+function stopUI(){const t=!live?'Not running':stopped?'Resume':'Stop agent';
+ for(const b of [$('#kpill'),$('#tstop')])b.disabled=!live;$('#kpill').textContent=t;$('#tstopl').textContent=t;
+ $('#stopall').textContent=stopped?'Resume':'Stop the agent now'}
+async function stopToggle(){if(!live||Date.now()-flipAt<1000)return;const res=stopped;if(!res)VO.clear();
+ await post('/setup/stop',res?{resume:true}:{});stopped=!res;flipAt=Date.now();stopUI();say(res?'Resumed.':'Stopped. Waiting approvals refused.')}
+const AH=['When','What','Who','Result'];
+const ago=t=>{const s=Date.now()/1000-t;return s<60?'Just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':new Date(t*1000).toLocaleDateString()};
+const EV={pair_code:'Pairing code made',device_paired:'Phone paired',device_confirmed:'Phone confirmed',device_kept:'Phone kept',
+ device_revoked:'Phone removed',requested:'Approval asked',decided:'Approval answered',kill_switch:'Stop switch',policy_changed:'Who must say yes changed',
+ buy_caps:'Spending caps changed',buy_receipt:'Purchase made',buy_refused:'Purchase refused',card_added:'Card saved',card_removed:'Card removed',
+ card_fill:'Card filled in',card_fill_refused:'Card fill refused',card_release:'Card used for a checkout',card_release_refused:'Card use refused',
+ desktop:'Computer control used',desktop_control:'Computer control changed',desktop_enabled:'Computer control changed',key_added:'Phone key added',
+ key_refused:'Phone key refused',keys_untrusted:'Phone keys no longer trusted',signature_refused:'Phone signature refused',proof_refused:'Approval proof refused',
+ state_changed:'Safety file changed',state_missing:'Safety file missing',state_broken:'Safety file broken',wiped:'Everything wiped',
+ imported:'Settings imported',imported_audit:'Old log imported'};
+let capsShown=false;
+let recName='';
+function teach(d){const l=d.learn;if(!l)return;row('teach',null,l.recording?'Recording':l.skills.length+' learned');recName=l.recording;$('#recbanner').hidden=!l.recording;
+ $('#recbanner').textContent=l.recording?(l.paused?'❚❚ Paused: ':'● Recording the screen: ')+l.recording:'';
+ $('#teachbtn').textContent=l.recording?'I\'m done':'Start watching';$('#tname').disabled=!!l.recording;
+ $('#skills').innerHTML=l.skills.length?l.skills.map(k=>li(true,`<b>${esc(k.name)}</b> <span class="mut">${esc(k.demos)} demo${k.demos==1?'':'s'} · <code>${esc(k.skill)}</code></span>`,`<button class="ghost" data-forget="${esc(k.skill)}">Delete</button>`)).join(''):li(null,'Nothing learned yet')}
+function perms(d){$('#claudein').hidden=d.claude_signed_in!==false;teach(d);if(d.cards)$('#cards').innerHTML=d.cards.length?d.cards.map(c=>li(true,`Card ending <b>${esc(c.last4)}</b> · expires ${esc(c.exp)}`,`<button class="ghost" data-card="${esc(c.last4)}">Remove</button>`)).join(''):li(null,'No card saved here');
+ if(d.buy_caps&&!capsShown){capsShown=true;$('#capo').value=d.buy_caps.per_order||'';$('#capd').value=d.buy_caps.per_day||''}
+ const k=d.desktop;if(k){dkOn=k.enabled;$('#dkst').textContent=!k.available?'Mac only':k.enabled?'On':'Off';
+  $('#dkst').className='off'+(k.enabled?' on':'');$('#dkbtn').textContent=k.enabled?'Turn off':'Turn on';$('#dkbtn').disabled=!k.available&&!k.enabled}
+ if(!!d.stopped!==stopped){stopped=!!d.stopped;flipAt=Date.now()}$('#ks').textContent=stopped?'Stopped':'Running';$('#ks').className='off'+(stopped?' on':'');
+ stopUI();const np=d.approvals?d.approvals.pending.length:0;
+ $('#apban').hidden=!np;$('#apbant').textContent=np+' waiting for your answer';  // D2: a small banner, a link to Permissions
+ row('permissions',!np&&!stopped,(np?np+' waiting · ':'')+(stopped?'Stopped':'Running'));
+ if(d.resume_hint)say(d.resume_hint);
+ const a=d.approvals;if(!a)return;
+ $('#pend').innerHTML=a.pending.length?a.pending.map(p=>li(null,`<b>${esc(lbl(p.action))}</b> · ${esc(TN[p.tier])} <span class="nw">· ${esc(p.expires_in)}s left</span><br><span class="mut">${esc(p.summary)} ${esc(Object.entries(p.params).map(([k,v])=>k+'='+v).join(', '))}</span>`,
+  `<button class="ghost" data-deny="${esc(p.id)}">Refuse</button>`)).join(''):li(true,'Nothing waiting');
+ $('#polfile').textContent=a.file;
+ if(a.broken)say('approvals.json is broken, so every action needs this computer: '+a.broken);
+ if(!tiersDirty)$('#tiers tbody').innerHTML=a.actions.map(r=>{const f=a.floor[r.action]||0;
+  return `<tr><td>${esc(lbl(r.action))}</td><td><select data-act="${esc(r.action)}" aria-label="${esc(lbl(r.action))}">${[0,1,2,3].map(t=>`<option value="${t}" ${t===r.tier?'selected':''} ${t<f?'disabled':''}>${TN[t]}</option>`).join('')}</select></td></tr>`}).join('');
+ $('#auditok').textContent=a.audit_ok?'· chain intact':'· CHAIN BROKEN: the log was edited';
+ const ar=a.audit.map(e=>[ago(e.t),e.action?lbl(e.action):EV[e.event]||lbl(e.event),cap(e.by||e.via||''),
+  e.decision?cap(e.decision):e.event==='kill_switch'?(e.on?'Stopped':'Resumed'):e.event==='requested'?'Waiting for a yes':cap(e.why||e.reason||''),new Date(e.t*1000).toLocaleString()]);
+ const keep=[0,1,2,3].filter(i=>ar.some(r=>r[i]));
+ $('#audit thead').innerHTML='<tr>'+keep.map(i=>`<th scope="col">${AH[i]}</th>`).join('')+'</tr>';
+ $('#audit tbody').innerHTML=ar.slice(0,auditAll?ar.length:5).map(r=>'<tr>'+keep.map(i=>`<td${i?'':` title="${esc(r[4])}"`}>${esc(r[i])}</td>`).join('')+'</tr>').join('');
+ $('#auditmore').hidden=ar.length<=5;$('#auditmore').textContent=auditAll?'Show less':'Show more'}
+document.addEventListener('change',e=>{if(e.target.dataset.act){tiersDirty=true;$('#savetiers').disabled=false}});
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+ try{
+  if(b.dataset.rm){if(!confirm('Remove '+b.dataset.name+'? It stops working until you pair it again.'))return;
+   await post('/setup/revoke',{device_id:b.dataset.rm});say('Removed '+b.dataset.name+'.');devKey=null}
+  else if(b.dataset.agent){b.disabled=true;await post('/setup/agent',{preset:b.dataset.agent});say('Switched to '+b.dataset.agent+'. Restarting…');setTimeout(load,6000);return}
+  else if(b.id==='repair')await pair();
+  else if(b.id==='auditmore')auditAll=!auditAll;
+  else if(b.id==='uninstallbtn'){if(!confirm('Uninstall {{app}} from this computer? Your phone will stop working with it.'))return;
+   await post('/setup/uninstall',{confirm:'uninstall'});document.querySelector('main').innerHTML='<h1>{{app}} is being removed.</h1><p>It takes a few seconds. You can close this page. To use {{app}} again, run the installer.</p>';return}
+  else if(b.dataset.deny){await post('/setup/approvals/deny',{id:b.dataset.deny});say('Refused.')}
+  else if(b.id==='dkbtn'){if(!dkOn&&!confirm('Let the agent control this computer (screen, mouse, keyboard, apps, browser) until you turn it off?'))return;
+   if(!dkOn)say('Approve on your phone with Face ID…');const r=await post('/setup/desktop',{enabled:!dkOn});
+   say(dkOn?'Computer control is off.':r.enabled?'Computer control is on. macOS will ask for Screen Recording and Accessibility the first time.':'Not turned on: '+(r.reason||r.decision))}
+  else if(b.id==='claudebtn'){await post('/setup/agent-login',{});say('A browser window is opening: sign in there, then come back.')}
+  else if(b.dataset.forget){if(!confirm('Delete what it learned for '+b.dataset.forget+', and its recordings?'))return;await post('/learn',{action:'forget',skill:b.dataset.forget});say('Deleted.')}
+  else if(b.dataset.card){if(!confirm('Remove the card ending '+b.dataset.card+' from this computer?'))return;await post('/setup/card',{remove:b.dataset.card});say('Card removed.')}
+  else if(b.id==='stopall'||b.id==='kpill'||b.id==='tstop')await stopToggle();
+  else if(b.id==='savetiers'){const acts={};document.querySelectorAll('select[data-act]').forEach(s=>acts[s.dataset.act]=+s.value);
+   await post('/setup/approvals',{actions:acts});tiersDirty=false;b.disabled=true;say('Saved. Your phone was told.')}
+  load()}catch(err){say('Did not work: '+err.message)}});
+$('#dgform').addEventListener('submit',async e=>{e.preventDefault();const v=$('#dg').value.trim();if(!v)return;
+ try{await post('/setup/key',{deepgram:v});$('#dg').value='';say('Key saved. Restarting…');setTimeout(load,6000)}catch(err){say('Did not work: '+err.message)}});
+$('#teachform').addEventListener('submit',async e=>{e.preventDefault();
+ try{if(recName){await post('/learn',{action:'stop'});say('Done. Your AI will now ask you a few questions about it.')}
+  else{const n=$('#tname').value.trim();if(!n){say('Give the task a name first.');return}await post('/learn',{action:'start',name:n});say('Watching. Do the task now, and say what you are doing.')}load()}
+ catch(err){say('Did not work: '+err.message)}});
+$('#cardform').addEventListener('submit',async e=>{e.preventDefault();
+ try{await post('/setup/card',{number:$('#cnum').value,exp:$('#cexp').value,name:$('#cname').value});
+  $('#cnum').value='';$('#cexp').value='';$('#cname').value='';say('Card saved in the password store on this computer.');load()}catch(err){say('Did not work: '+err.message)}});
+async function callStatus(){try{const s=await post('/setup/calls/status',{});
+ row('calls',s.configured?!!s.verified&&!s.error:null,!s.configured?'Not set up':s.verified?'Ready':'Waiting');
+ $('#callst').innerHTML=!s.configured?li(null,'Not set up'):s.error?li(false,esc(s.error)):
+  li(s.verified,s.verified?`Ready: calls show your number ${esc(s.mobile)} · tab ${esc(s.tab)} of ${esc(s.tab_limit)} · up to ${esc(s.daily_calls)} calls a day`:`Waiting: answer the call on ${esc(s.mobile)} and type the code`)}catch(e){}}
+$('#callform').addEventListener('submit',async e=>{e.preventDefault();
+ try{const r=await post('/setup/calls',{invite:$('#cinv').value.trim(),mobile:$('#cmob').value.trim()});$('#cinv').value='';
+  $('#callcode').hidden=false;$('#callcode').textContent='Your phone will ring now. When it asks, type this code: '+r.code;callStatus()}catch(err){say('Did not work: '+err.message)}});
+$('#callcheck').addEventListener('click',e=>{e.stopPropagation();callStatus()});
+$('#capform').addEventListener('submit',async e=>{e.preventDefault();
+ try{const c=await post('/setup/buy',{per_order:$('#capo').value.trim()||null,per_day:$('#capd').value.trim()||null});
+  say('Caps saved: per order '+(c.per_order||'none')+', per day '+(c.per_day||'none')+'. Your phone was told.')}catch(err){say('Did not work: '+err.message)}});
+// --- the talk screen (O-0153 voice.html, merged by O-0208 into its own scope; its ids start with v) ---
+// D3 / edit 5: the talk socket connects on the first press of Talk here, not on load, so opening the window does not
+// make the phone's "Use computer" appear. getUserMedia runs inside that click, before waiting on the socket
+// (WKWebView may drop the user gesture). After a first press, a dropped socket reconnects by itself.
+const VO=(()=>{
+ let wantOn=false,pend=false,sock=null,ws=null,st={active:'phone',muted:true,paused:false},ctx=null,stream=null,proc=null,
+  srcs=new Set(),t0=0,retry=0,note='',stat='',pcv=false,g=null,bad=true;
+ const STATE_MSG={phone:'Live on your iPhone',pc:'Live on this computer'};
+ function audio(){  // one context, made on a click here (browsers only play sound after one)
+  if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)();
+  if(ctx.state==='suspended')ctx.resume()}
+ document.addEventListener('click',()=>{if(ctx&&ctx.state==='suspended'){ctx.resume();render()}});
+ function render(){
+  const live=!!ws&&st.active==='pc',on=live&&!st.muted;
+  $('#vmic').hidden=!pcv;$('#vcard').hidden=!pcv;$('#vpcoff').hidden=pcv;
+  $('#vmic').setAttribute('aria-pressed',on);$('#vmic').classList.toggle('hot',on);
+  $('#vmicl').textContent=on?'Mute':live?'Talk':'Talk here';
+  $('#vtake').hidden=!pcv||!ws||live;$('#vphone').hidden=!pcv||!ws||!live;
+  const hint=!ws?(pcv?'Press Talk here to talk on this computer.':g?g[2]:''):st.paused?'Stopped. Resume on the phone or with Resume here.':
+   live&&ctx&&ctx.state!=='running'?'Click anywhere to turn on the sound.':live&&st.muted?'Press the mic to talk.':
+   live?'Listening. Press Mute to stop.':'Press Talk to talk here instead.';
+  $('#herot').textContent=!g?'Checking…':!bad&&ws?STATE_MSG[st.active]:!bad&&g[0]==='ok'?STATE_MSG.phone:g[1];
+  $('#herod').textContent=note||(bad?g&&g[2]:stat||hint)||'';  // edit 13: mic errors and "Heard you / Thinking…" go here
+  $('#orb').dataset.s=bad?'off':on?'listen':stat?'think':'idle';
+  if(!on&&!wantOn)micStop()}  // wantOn: the click is waiting for the relay's answer
+ function send(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
+ // O-0192 fix: the system default input can be a virtual cable (VB-Audio etc.) that sends pure silence.
+ // ponytail: name-based skip of virtual inputs + a picker that is remembered; a level meter if names ever lie
+ const VIRT=/cable|vb-audio|virtual|voicemeeter|stereo mix|wave link|loopback/i;
+ async function pickMic(){
+  const ins=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput'&&d.deviceId!=='default'&&d.deviceId!=='communications');
+  const sel=$('#vmicsel');let saved='';try{saved=localStorage.getItem('hbmic')||''}catch(e){}
+  sel.innerHTML='';ins.forEach(d=>sel.add(new Option(d.label||'Microphone',d.deviceId)));
+  $('#vmicpick').hidden=ins.length<2;
+  const p=ins.find(d=>d.deviceId===saved)||ins.find(d=>!VIRT.test(d.label))||ins[0];
+  if(p)sel.value=p.deviceId;return p?p.deviceId:''}
+ $('#vmicsel').onchange=async e=>{try{localStorage.setItem('hbmic',e.target.value)}catch(_){}if(stream){micStop();await micStart()}};
+ async function micStart(){
+  if(stream)return true;
+  audio();wantOn=true;note='Allow the microphone if you are asked.';render();
+  const C={echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1};
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:C});
+   const id=await pickMic(),cur=stream.getAudioTracks()[0].getSettings().deviceId;
+   if(id&&id!==cur){stream.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({audio:{...C,deviceId:{exact:id}}})}}
+  catch(e){wantOn=false;note='The microphone is blocked. Allow it for this window, then press the mic again.';render();return false}
+  note='';
+  const src=ctx.createMediaStreamSource(stream),mute=ctx.createGain();mute.gain.value=0;
+  // ponytail: ScriptProcessor is deprecated but runs everywhere (Edge, WKWebView); AudioWorklet if it is ever removed
+  proc=ctx.createScriptProcessor(2048,1,1);
+  const ratio=ctx.sampleRate/16000;
+  proc.onaudioprocess=e=>{if(!ws||ws.readyState!==1)return;const x=e.inputBuffer.getChannelData(0),n=Math.floor(x.length/ratio),o=new Int16Array(n);
+   for(let i=0;i<n;i++){let a=0,k=0;for(let j=Math.floor(i*ratio);j<Math.floor((i+1)*ratio)&&j<x.length;j++){a+=x[j];k++}
+    const v=Math.max(-1,Math.min(1,k?a/k:0));o[i]=v<0?v*32768:v*32767}
+   ws.send(o.buffer)};
+  src.connect(proc);proc.connect(mute);mute.connect(ctx.destination);
+  return true}
+ function micStop(){  // muted or not live = the tracks stop, so the OS mic light goes off
+  if(proc){proc.disconnect();proc.onaudioprocess=null;proc=null}
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}}
+ function play(buf){
+  if(!ctx)return;
+  const pcm=new Int16Array(buf),b=ctx.createBuffer(1,pcm.length,24000),ch=b.getChannelData(0);
+  for(let i=0;i<pcm.length;i++)ch[i]=pcm[i]/32768;
+  const s=ctx.createBufferSource();s.buffer=b;s.connect(ctx.destination);
+  t0=Math.max(t0,ctx.currentTime+0.05);s.start(t0);t0+=b.duration;srcs.add(s);s.onended=()=>srcs.delete(s)}
+ function clearPlay(){srcs.forEach(s=>{try{s.stop()}catch(e){}});srcs.clear();t0=0}
+ function connect(){
+  if(!TOK){say('Open this window from {{app}} (the icon on your Desktop or in the menu bar): it has no access key.');return}
+  if(sock&&sock.readyState<2)return;
+  const w=sock=new WebSocket(`ws://${location.host}/voice/ws`);w.binaryType='arraybuffer';
+  w.onopen=()=>{w.send(JSON.stringify({token:TOK}))};
+  w.onmessage=e=>{
+   if(typeof e.data!=='string'){play(e.data);return}
+   let m;try{m=JSON.parse(e.data)}catch(_){return}
+   if(m.type==='state'){ws=w;retry=0;st=m;
+    if(pend){pend=false;send({type:'mic',on:true});return}  // the first press: the mic waited for the socket
+    if(m.active!=='pc'||!m.muted)wantOn=false;render()}  // a switch sends 'pc, muted' first
+   else if(m.type==='clear')clearPlay();
+   else if(m.type==='reply')$('#vreply').textContent=m.text;
+   else if(m.type==='status'){stat=m.label||{heard:'Heard you',thinking:'Thinking…',working:'Working…',didnt_catch:"Didn't catch that",idle:''}[m.state]||'';render()}};
+  w.onclose=e=>{if(ws===w)ws=null;if(sock===w)sock=null;pend=false;wantOn=false;stat='';clearPlay();micStop();render();
+   if(e.code===4401){say('This window has no access key: open it again from {{app}}.');return}
+   if(e.code===4000){say('{{app}} is open in another window now.');return}
+   setTimeout(connect,Math.min(10000,1000*2**retry++))}}
+ $('#vmic').onclick=async()=>{
+  if(ws&&st.active==='pc'&&!st.muted){send({type:'mic',on:false});return}
+  if(!await micStart())return;
+  if(ws)send({type:'mic',on:true});else{pend=true;connect()}};
+ $('#vtake').onclick=()=>{audio();send({type:'take_over'})};
+ $('#vphone').onclick=()=>send({type:'to_phone'});
+ return {clear:clearPlay,update(gl,d){g=gl;bad=!d||!!d.error||!!d.stopped||!(d.devices||[]).length;pcv=!!(d&&d.pc_voice);render()}};
+})();
+takeHash();route();load();callStatus();setInterval(load,3000);  // callStatus after takeHash: it needs the key
+</script></body></html>

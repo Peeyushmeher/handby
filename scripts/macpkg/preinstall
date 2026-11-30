@@ -1,0 +1,37 @@
+#!/bin/bash
+# Install Handby.pkg (O-0135): runs as root before anything is installed. Handby needs Tailscale, signed in, first:
+# if it is missing, say so plainly with the link and stop here, before anything is installed (Installer then reports
+# that the install failed). The AI agent is no longer a prerequisite: install.sh installs Claude Code itself
+# (`handby setup-agent`) and the setup page signs it in (UNTESTED ON MAC).
+U="$(stat -f%Su /dev/console)"
+[ -n "$U" ] && [ "$U" != root ] || { echo "no one is logged in at the screen"; exit 1; }
+UID_="$(id -u "$U")"
+UHOME="$(dscl . -read "/Users/$U" NFSHomeDirectory | awk '{print $2}')"
+# N9 (P6): root writes into ~/.handby during the helper step; a symlink there could point those writes anywhere
+if [ -L "$UHOME/.handby" ]; then
+    echo "preinstall: $UHOME/.handby is a symlink: refusing (move it, then open this installer again)"; exit 1
+fi
+as_user() { launchctl asuser "$UID_" sudo -u "$U" -H "$@"; }
+
+stop_with() {  # $1 = message, $2 = link
+    as_user osascript -e "set r to button returned of (display dialog \"$1\" with title \"Handby: one thing first\" buttons {\"Cancel\", \"Open the link\"} default button 2 with icon caution)" \
+        -e 'if r is "Open the link" then open location "'"$2"'"' >/dev/null 2>&1
+    echo "preinstall: $1"
+    exit 1
+}
+
+# Apple silicon only (install.sh refuses Intel later; say it here, before anything is installed). UNTESTED ON MAC.
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
+    stop_with "Handby needs a Mac with Apple silicon (M1 or newer). This Mac has an Intel chip, which isn't supported."         "https://www.apple.com/mac/"
+fi
+
+TS="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+if [ ! -x "$TS" ]; then
+    stop_with "Install Tailscale from the Mac App Store and sign in first. Then open this installer again." \
+        "https://tailscale.com/download/mac"
+fi
+if ! as_user "$TS" status >/dev/null 2>&1; then
+    stop_with "Open Tailscale (in the menu bar) and sign in, so it says Connected. Then open this installer again." \
+        "https://tailscale.com/download/mac"
+fi
+exit 0

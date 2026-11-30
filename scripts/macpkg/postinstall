@@ -1,0 +1,96 @@
+#!/bin/bash
+# Install Handby.pkg (O-0135): runs as root after the payload lands in $SRC. Installs Python 3.13 if missing
+# (as root: a .pkg can't ask for a password later), then the normal per-user install.sh as the person at the
+# screen, in their GUI session (so the browser opens for Tailscale, Deepgram and the setup page) and with their
+# login PATH (so it finds Claude Code / Codex). install.sh logs everything and puts the log on the Desktop if
+# anything fails.
+SRC="/Library/Application Support/Handby/installer"
+U="$(stat -f%Su /dev/console)"
+[ -n "$U" ] && [ "$U" != root ] || { echo "no one is logged in at the screen"; exit 1; }
+UID_="$(id -u "$U")"
+UHOME="$(dscl . -read "/Users/$U" NFSHomeDirectory | awk '{print $2}')"
+
+# P6: the safety helper runs python.org's root-owned Framework Python 3.13, never Homebrew's (a user-writable
+# prefix: the agent could change the helper's interpreter). Install it if missing, even when Homebrew has one.
+FPY="/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13"
+if [ ! -x "$FPY" ]; then
+    eval "$(grep -E '^PY_PKG_(NAME|URL|SHA)=' "$SRC/install.sh")"
+    T="$(mktemp -d)"
+    curl -fsSL -o "$T/$PY_PKG_NAME" "$PY_PKG_URL" || { echo "could not download Python"; exit 1; }
+    [ "$(shasum -a 256 "$T/$PY_PKG_NAME" | awk '{print $1}')" = "$PY_PKG_SHA" ] || { echo "Python download does not match its SHA-256"; exit 1; }
+    installer -pkg "$T/$PY_PKG_NAME" -target / || exit 1
+    rm -rf "$T"
+    CERTS="/Applications/Python 3.13/Install Certificates.command"
+    [ -f "$CERTS" ] && /bin/sh "$CERTS" >/dev/null 2>&1
+fi
+
+EXTRA="$UHOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$UHOME/.npm-global/bin"
+launchctl asuser "$UID_" sudo -u "$U" -H /bin/zsh -lc \
+    'export PATH="$PATH:'"$EXTRA"'"; /bin/bash "$0" --yes --non-interactive --source "$1"' \
+    "$SRC/install.sh" "$SRC"
+RC=$?
+
+# P6 safety helper (UNTESTED ON MAC): root, from this root-owned payload with the root-owned Framework Python, so
+# nothing the user (or the agent) can edit runs as root. relay/helper/install_mac.py makes the _handby user, the
+# LaunchDaemon, the locked data dir, and moves ~/.handby's safety state into it (backup kept).
+HELPER=0
+if [ "$RC" = 0 ]; then
+    eval "$(grep -E '^LK_(NAME|URL|SHA)=' "$SRC/install.sh")"
+    T="$(mktemp -d)"
+    if curl -fsSL -H 'Authorization: Bearer QQ==' -o "$T/$LK_NAME" "$LK_URL" &&
+       "$FPY" -I "$SRC/relay/helper/install_mac.py" --owner "$U" --home "$UHOME/.handby" --source "$SRC" \
+           --livekit-tar "$T/$LK_NAME"; then
+        HELPER=1
+        # step U: only the user can read their keychain (the saved card, the phone key)
+        launchctl asuser "$UID_" sudo -u "$U" -H "$UHOME/Library/Application Support/Handby/.venv/bin/python" \
+            "$UHOME/Library/Application Support/Handby/bin/handby.py" migrate-user ||
+            echo "the saved card / phone key did not move: run 'handby migrate-user'"
+    else
+        echo "safety helper not installed: the agent could undo the safety gates; open this installer again"
+    fi
+    rm -rf "$T"
+fi
+
+# O-0135 (her Mac: "successful", then connection refused): a launchctl bootstrap from the user's process under
+# Installer may not reach their GUI domain, and anything it started in the background dies with the Installer.
+# Root can always load the user's login item into gui/<uid>: do it here, then kick it.
+chown -R "$U" "$UHOME/.handby" "$UHOME/Library/Application Support/Handby" 2>/dev/null
+PL="$UHOME/Library/LaunchAgents/local.handby.plist"
+if [ -f "$PL" ]; then
+    chown "$U" "$PL"
+    launchctl bootout "gui/$UID_/local.handby" 2>/dev/null; sleep 2
+    launchctl bootstrap "gui/$UID_" "$PL" || { sleep 3; launchctl bootstrap "gui/$UID_" "$PL"; }
+    launchctl kickstart -k "gui/$UID_/local.handby"
+else
+    echo "no login item at $PL: install.sh did not get that far"; RC=1
+fi
+
+# Always end on the setup page, with one clear next step (O-0135: "installation was successful", then what?)
+PORT="$(grep -o '"speak_port": *[0-9]*' "$UHOME/.handby/config.json" 2>/dev/null | grep -o '[0-9]*$')"
+URL="http://127.0.0.1:${PORT:-8787}/setup"
+for _ in $(seq 60); do curl -fs -o /dev/null "$URL" && break; sleep 1; done
+TOKEN="$(cat "$UHOME/.handby/.local-token" 2>/dev/null)"  # O-0138 final A2 (UNTESTED ON MAC)
+APP="/Applications/Handby.app"  # O-0172: the menu-bar app; it shows the panel (and the pairing code) in its window
+if [ -d "$APP" ]; then
+    launchctl asuser "$UID_" sudo -u "$U" open -a "$APP" --args --show
+else
+    launchctl asuser "$UID_" sudo -u "$U" open "$URL#t=$TOKEN"
+fi
+# O-0135 (UNTESTED ON MAC): Claude Code may have been installed just now, without its browser sign-in (no terminal)
+SIGNED=0
+launchctl asuser "$UID_" sudo -u "$U" -H /bin/zsh -lc 'export PATH="$HOME/.local/bin:$PATH:'"$EXTRA"'"; claude auth status' \
+    >/dev/null 2>&1 && SIGNED=1
+if [ "$RC" = 0 ] && [ "$HELPER" = 0 ]; then
+    MSG="Handby works, but its safety helper did not install, so the AI agent could undo its own safety gates. Open this installer again to add it."
+elif [ "$RC" = 0 ] && [ "$SIGNED" = 1 ]; then
+    MSG="Next: scan the code in the Handby window with your iPhone Camera."
+elif [ "$RC" = 0 ]; then
+    MSG="Next: in the Handby window, click Sign in to Claude, then scan the code with your iPhone Camera."
+else
+    MSG="Handby needs one more thing: the Handby window says what. The full log is on your Desktop."
+fi
+launchctl asuser "$UID_" sudo -u "$U" osascript -e "display dialog \"$MSG\" with title \"Handby\" buttons {\"OK\"} default button 1 with icon note giving up after 600" >/dev/null 2>&1 &
+# install.sh copied what it needs into the user's Library: drop the root-owned payload. P6: ONLY the payload; the
+# safety helper (helper/, run/) lives next to it and stays (the Uninstall removes it with an admin prompt)
+rm -rf "$SRC"
+exit "$RC"

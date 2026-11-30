@@ -1,0 +1,25 @@
+# ponytail: Deepgram called directly over aiohttp; the livekit-plugins-* pull in
+# livekit-agents, which pins livekit==1.2.1 and livekit-api<2 (conflicts with livekit-api 2.0.1).
+livekit==1.3.0
+livekit-api==2.0.1
+aiohttp==3.14.5
+python-dotenv==1.2.4
+pytest==9.2.0
+# Local TTS (Kokoro-82M, Apache-2.0). Model files go in models/ (gitignored), from
+# github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0: kokoro-v1.0.onnx, voices-v1.0.bin
+kokoro-onnx==0.6.1
+onnxruntime==1.32.0
+phonemizer==3.6.0
+espeakng-loader==0.2.4
+numpy==2.5.5
+# CLI pair QR (BSD; checked on PyPI 2026-11-20); colorama is its Windows dependency
+qrcode==8.2
+colorama==0.4.6; sys_platform == "win32"
+# relay/tls.py LAN cert (Apache-2.0 OR BSD-3-Clause; checked on PyPI by Task 4b)
+cryptography==50.0.2
+# Local speech-to-text when there is no Deepgram key or Deepgram fails (MIT, github.com/SYSTRAN/faster-whisper;
+# checked on PyPI 2026-11-26). Its "small" model (~460 MB) downloads from Hugging Face on first use.
+faster-whisper==1.2.1
+# Fallback card for shops with no saved card (O-0139): macOS Keychain / Windows Credential Manager (MIT,
+# github.com/jaraco/keyring; checked on PyPI 2026-11-26). Only the relay reads it, after a Face ID payment.
+keyring==25.7.0
