@@ -1,14 +1,36 @@
-<p align="center"><img src="docs/handby-logo.png" alt="Handby logo: a glowing orange orb" width="128" height="128"></p>
+<p align="center"><img src="docs/handby-logo.png" alt="Handby logo: a glowing orange orb" width="160" height="160"></p>
 
 <h1 align="center">Handby</h1>
 
-<p align="center"><strong>Talk to your coding agent from your iPhone.</strong><br>
-<a href="https://handby.pages.dev">Website</a> · <a href="#install">Install</a> · <a href="#security-in-short">Security</a> · <a href="https://github.com/Peeyushmeher/handby/issues">Help</a></p>
+<p align="center"><strong>Talk to your coding agent from your iPhone.</strong></p>
 
-Handby is the voice line between your iPhone and the coding agent on your own Windows PC or Mac. You talk.
-The agent you already use, like Claude Code or Codex, does the work on your computer and answers out loud.
-Audio, pairing and files travel only between your phone and your computer, over Tailscale or your home Wi-Fi:
-no server run by the developer, no telemetry, no update check.
+<p align="center"><a href="https://handby.pages.dev">Website</a> · <a href="#install">Install</a> · <a href="#security-in-short">Security</a> · <a href="https://github.com/Peeyushmeher/handby/issues">Help</a></p>
+
+Handby is the voice line between your iPhone and the coding agent on your own Windows PC or Mac. You talk on
+your phone. The agent you already use, like Claude Code or Codex, does the work on your computer and answers
+out loud. Step away from the desk and keep your agent working: from the couch, the kitchen, or anywhere with
+Tailscale.
+
+<table>
+<tr>
+<td align="center" width="50%"><img src="docs/screen-phone.png" alt="The Handby talk screen on an iPhone: the orange orb, the word Listening, the agent's last reply, and the Mute, Pause voice and Stop agent buttons" width="300"><br><sub>On your iPhone (illustration of the app's talk screen)</sub></td>
+<td align="center" width="50%"><img src="docs/screen-computer.png" alt="The Handby window on the computer: the orb, Live on your iPhone, the last reply, and the Stop agent button" width="380"><br><sub>On your computer while the phone is live</sub></td>
+</tr>
+</table>
+
+## What it does
+
+- **Your agent does the work.** Handby is only the line. Claude Code and Codex CLI are tested; Gemini CLI, Aider
+  and opencode work as experimental presets, or bring your own command.
+- **Answers out loud.** Replies are spoken by a voice that runs on your computer. Speech-to-text runs on your
+  computer too; a free Deepgram key is optional and makes it faster.
+- **Files to your phone.** The agent can send files, pictures and notes to your iPhone, and you can send photos and
+  files to it.
+- **You stay in control.** The red Stop button, or saying "stop stop stop", halts the running turn and drops
+  anything queued. Mute and pause from the Lock Screen.
+- **No server in the middle.** Audio, pairing and files travel only between your phone and your computer, over
+  Tailscale or your home Wi-Fi. No server run by the developer, no telemetry, no update check.
+- **Set up in about 10 minutes.** One line on the computer, one QR code to scan with the iPhone Camera.
 
 Handby 0.1.8 is pre-release software. It is free and open source (Apache-2.0).
 
