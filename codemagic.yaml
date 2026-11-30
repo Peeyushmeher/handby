@@ -88,8 +88,12 @@ workflows:
           SIM=$(xcrun simctl list devices available | grep -o 'iPhone 16 (' | head -1 | sed 's/ ($//')
           [ -n "$SIM" ] || SIM=$(xcrun simctl list devices available | grep -oE 'iPhone [0-9]+[A-Za-z ]* \(' | head -1 | sed 's/ ($//')
           echo "Simulator: $SIM"
-          xcodebuild test -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME" \
-            -destination "platform=iOS Simulator,name=$SIM" CODE_SIGNING_ALLOWED=NO
+          # Boot first and wait (a cold simulator boot hung silently once); then hard and per-test time limits.
+          xcrun simctl boot "$SIM" 2>/dev/null || true
+          perl -e 'alarm shift; exec @ARGV' 600 xcrun simctl bootstatus "$SIM" -b
+          perl -e 'alarm shift; exec @ARGV' 1200 xcodebuild test -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME" \
+            -destination "platform=iOS Simulator,name=$SIM" CODE_SIGNING_ALLOWED=NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 60 -maximum-test-execution-time-allowance 180
       - name: Code signing
         script: |
           keychain initialize
