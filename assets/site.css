@@ -1,0 +1,155 @@
+/* Handby site. Colours: tokens.css only (the app's palette, light + dark). Type and shapes follow the app's
+   setup page: DM Sans body, Fraunces headings, warm 22px cards, pill buttons, round controls, the orb. */
+@font-face{font-family:"DM Sans";src:url(fonts/DMSans.ttf) format("truetype");font-weight:100 1000;font-display:swap}
+@font-face{font-family:Fraunces;src:url(fonts/Fraunces.ttf) format("truetype");font-weight:100 900;font-display:swap}
+
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:84px}
+body{margin:0;font:17px/1.6 "DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
+h1,h2,h3{font-family:Fraunces,Georgia,serif;font-weight:500;letter-spacing:-.01em;line-height:1.2;text-wrap:balance}
+h4{font:600 16px/1.4 "DM Sans",system-ui,sans-serif;margin:0 0 8px}
+h1{font-size:clamp(34px,6vw,54px);margin:0 0 14px}
+h2{font-size:clamp(26px,4vw,34px);margin:0 0 16px}
+h3{font-size:21px;margin:0 0 6px}
+p{margin:0 0 12px}
+a{color:var(--link);text-underline-offset:2px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--acc);outline-offset:3px;border-radius:6px}
+img,svg{max-width:100%}
+code,pre{font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;font-size:.88em}
+:not(pre)>code{background:var(--btn);padding:1px 6px;border-radius:6px;overflow-wrap:anywhere}
+.skip{position:absolute;left:-9999px}.skip:focus{left:12px;top:12px;z-index:9;background:var(--card);padding:8px 14px;border-radius:999px}
+.wrap{max-width:960px;margin-left:auto;margin-right:auto;padding:0 20px}
+.narrow{max-width:760px}
+.mut{color:var(--mut)}
+.small{font-size:15px}
+
+/* header: the app's sticky band, the orb dot before the name */
+header.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+header.bar .wrap{display:flex;align-items:center;gap:10px;min-height:68px;flex-wrap:wrap}
+.brand{display:inline-flex;align-items:center;min-height:44px;gap:12px;font:500 24px/1 Fraunces,Georgia,serif;color:var(--fg);text-decoration:none;margin-right:auto}
+.brand::before{content:"";width:.7em;height:.7em;border-radius:50%;background:var(--orb-gradient);
+ box-shadow:0 0 10px color-mix(in srgb,var(--orb-orange) 45%,transparent)}
+nav{display:flex;gap:8px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 18px;border-radius:999px;
+ background:var(--btn);color:var(--fg);text-decoration:none;font-weight:600;font-size:15px;border:0;cursor:pointer;font-family:inherit}
+.pill:hover{background:color-mix(in srgb,var(--acc) 16%,var(--btn))}
+.pill.acc:hover{background:var(--acc);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 25%,transparent)}
+.pill[aria-current=page]{box-shadow:inset 0 0 0 1.5px var(--acc)}
+.pill.acc{background:var(--acc);color:var(--onacc)}
+.pill.big{min-height:52px;padding:12px 24px;font-size:17px}
+.pill svg{width:18px;height:18px;flex:none}
+
+/* hero: the orb centred, floating */
+.hero{text-align:center;padding-top:16px;padding-bottom:56px}
+.orbbox{width:min(360px,78vw);aspect-ratio:1;margin:0 auto -6px;position:relative}
+.orbbox canvas{width:100%;height:100%;display:block}
+.lede{font-size:clamp(18px,2.4vw,21px);max-width:640px;margin:0 auto 24px;color:var(--mut)}
+.ctas{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.note{font-size:14px;color:var(--mut);margin-top:14px}
+
+section{margin:0 0 56px}
+main>section:first-child{margin-top:32px}
+.steps+.ctas{margin-top:28px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:22px 24px;
+ box-shadow:0 1px 3px color-mix(in srgb,var(--fg) 5%,transparent)}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));align-items:start}
+.grid.two{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+.card p:last-child,.card ul:last-child{margin-bottom:0}
+ul{padding-left:1.2em;margin:0 0 12px}li{margin:4px 0}
+
+/* the phone frame: the app's talk screen in HTML/CSS (illustration, role=img) */
+.showcase{display:grid;grid-template-columns:300px minmax(0,1fr);gap:40px;align-items:center}
+.phone{margin:0;justify-self:center}
+.screen{width:280px;height:580px;border-radius:46px;border:10px solid var(--orb-night);background:var(--bg);
+ box-shadow:0 0 0 2px color-mix(in srgb,var(--fg) 16%,transparent),0 24px 60px color-mix(in srgb,var(--fg) 16%,transparent);
+ display:flex;flex-direction:column;align-items:center;padding:42px 16px 22px;position:relative;text-align:center}
+.screen::before{content:"";position:absolute;top:10px;left:50%;width:84px;height:24px;margin-left:-42px;border-radius:999px;background:var(--orb-night)}
+.ph-top{align-self:stretch;display:flex;align-items:center;justify-content:space-between}
+.chip{display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;background:var(--btn);font-size:12px;font-weight:500}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.cb{width:32px;height:32px;border-radius:50%;background:var(--btn);display:grid;place-items:center}.cb svg{width:16px;height:16px}
+.ph-orb{--o:118px;width:var(--o);height:var(--o);border-radius:50%;margin:34px 0 18px;position:relative;background:var(--orb-gradient);
+ box-shadow:0 0 0 8px color-mix(in srgb,var(--orb-amber) 22%,transparent),0 0 46px color-mix(in srgb,var(--orb-orange) 45%,transparent);
+ animation:breathe 4.5s ease-in-out infinite}
+.ph-orb::after{content:"";position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 30% 28%,color-mix(in srgb,var(--orb-highlight) 70%,transparent) 0,transparent 38%)}
+@keyframes breathe{50%{transform:scale(1.04)}}
+.ph-title{font:500 22px/1.2 Fraunces,Georgia,serif;margin:0 0 4px}
+.ph-sub{font-size:13px;color:var(--mut);margin:0 0 16px}
+.ph-reply{align-self:stretch;background:var(--card);border-radius:20px;padding:12px 14px;font-size:13px;line-height:1.45;text-align:left}
+.ph-reply span{display:block;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin-bottom:3px}
+.ph-ctl{margin-top:auto;display:flex;gap:14px}
+.prc{display:flex;flex-direction:column;align-items:center;gap:7px;font-size:12px;color:var(--mut);font-weight:500}
+.prc i{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:var(--card);color:var(--fg);box-shadow:inset 0 0 0 1.5px var(--acc)}
+.prc i svg{width:22px;height:22px}
+.prc.hot i{background:var(--acc);color:var(--onacc);box-shadow:0 0 0 6px color-mix(in srgb,var(--acc) 22%,transparent)}
+.prc.stop i{background:var(--fg);color:var(--bg);box-shadow:none}
+.phone figcaption{font-size:14px;color:var(--mut);text-align:center;margin-top:12px}
+@media (max-width:860px){.showcase{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.ph-orb{animation:none}}
+
+/* numbered steps: the app's .stp rows */
+.steps{display:grid;gap:12px;padding:0;margin:0;list-style:none;counter-reset:s}
+.stp{display:grid;grid-template-columns:40px 1fr;gap:16px;padding:18px 20px;background:var(--card);border:1px solid var(--line);border-radius:22px;
+ box-shadow:0 1px 3px color-mix(in srgb,var(--fg) 5%,transparent)}
+.stp::before{counter-increment:s;content:counter(s);width:40px;height:40px;border-radius:50%;display:grid;place-items:center;
+ background:var(--acc);color:var(--onacc);font-weight:700}
+.stp>div{min-width:0}
+.stp p:last-child,.stp ul:last-child{margin-bottom:0}
+
+.warn{border-left:4px solid var(--acc)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:10px 0}
+.kv dt{color:var(--mut)}.kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.hash{font-family:ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;font-size:13px;word-break:break-all}
+
+/* commands with a copy button */
+.cmd{display:grid;gap:8px;margin:8px 0 14px}
+.cmd pre{margin:0;background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:14px 16px;
+ white-space:pre-wrap;overflow-wrap:normal;word-break:normal;overflow-x:auto;line-height:1.55}
+.cmd .copy{justify-self:end}
+.card.main{border:2px solid var(--acc)}
+.oslist{display:grid;gap:22px}
+.oslist>div{min-width:0}
+.card+.card,.card+details,details+.card{margin-top:16px}
+details.other>div h3{margin-top:28px}details.other>div h3:first-child{margin-top:4px}
+.footnote{margin-top:20px}
+.os-tag{display:inline-block;margin-left:8px;padding:2px 10px;border-radius:999px;font:600 13px/1.6 "DM Sans",sans-serif;
+ background:color-mix(in srgb,var(--acc) 18%,transparent);color:var(--fg);vertical-align:middle}
+.tabs{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+
+/* FAQ */
+details{background:var(--card);border:1px solid var(--line);border-radius:22px;margin:0 0 12px;
+ box-shadow:0 1px 3px color-mix(in srgb,var(--fg) 5%,transparent)}
+summary{cursor:pointer;padding:16px 22px;font-weight:600;list-style:none;display:flex;gap:12px;align-items:center;min-height:44px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";margin-left:auto;font:400 24px/1 "DM Sans",sans-serif;color:var(--mut)}
+details[open] summary::after{content:"\2212"}
+details>div{padding:0 22px 18px}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 12px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mut);font-weight:600}
+.tscroll{overflow-x:auto}
+
+footer{border-top:1px solid var(--line);margin-top:40px;padding:26px 0 40px;font-size:15px;color:var(--mut)}
+footer .wrap{display:flex;gap:0 24px;flex-wrap:wrap}
+footer a{display:inline-block;padding:10px 0}
+footer p{margin:10px 0 0;flex-basis:100%}
+
+@media (max-width:600px){
+ body{font-size:16px}
+ html{scroll-padding-top:16px}
+ header.bar{position:static}
+ header.bar .wrap{min-height:60px;flex-wrap:nowrap;gap:6px}
+ .brand{font-size:20px;gap:9px}
+ nav{gap:4px;flex-wrap:nowrap}
+ nav .pill{padding:8px 11px;font-size:14px}
+ .card,.stp{padding:16px}
+ .stp{grid-template-columns:32px 1fr;gap:12px}
+ .stp::before{width:32px;height:32px}
+ .grid.two{grid-template-columns:1fr}
+ .kv{grid-template-columns:1fr}
+}
+.grid+.card,.card+.grid{margin-top:16px}
+.grid>.card+.card{margin-top:0}
+summary code{white-space:nowrap}
+summary>span{flex:1;min-width:0}

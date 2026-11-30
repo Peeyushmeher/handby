@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Get started · Handby</title>
+<meta name="description" content="Install Handby on your Windows PC or Mac, pair your iPhone, and talk to your coding agent.">
+<meta name="theme-color" content="#f5f1ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#090808" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+<link rel="stylesheet" href="../assets/tokens.css">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar"><div class="wrap">
+  <a class="brand" href="../">Handby</a>
+  <nav aria-label="Main"><a class="pill" href="./" aria-current="page">Get started</a><a class="pill" href="../faq/">FAQ</a><a class="pill" href="https://github.com/Peeyushmeher/handby">GitHub</a></nav>
+</div></header>
+
+<main id="main" class="wrap narrow">
+<section>
+  <h1>Get started</h1>
+  <p class="mut">From nothing to your first spoken answer: install on your computer, pair your iPhone, say hello. Handby 0.1.8 is pre-release software.</p>
+</section>
+
+<section aria-labelledby="need">
+  <h2 id="need">Before you start</h2>
+  <div class="card">
+    <ul>
+      <li><strong>A computer:</strong> Windows 10 or 11 (x64), or a Mac with Apple Silicon (M1 or newer) on macOS 15 or newer. Intel Macs are not supported.</li>
+      <li><strong>An iPhone</strong> on iOS 18 or newer.</li>
+      <li><strong>A coding agent, installed and logged in</strong> on the computer: Claude Code or Codex CLI (tested), or Gemini CLI, Aider or opencode (experimental). Check it in a terminal: <code>claude --version</code> or <code>codex --version</code> must print a version.</li>
+      <li><strong>A network between them:</strong> <a href="../faq/#network">Tailscale</a> (free for personal use, works away from home), logged in with the <strong>same Tailscale account on the computer and the phone</strong>. Or the same home Wi-Fi, for a trusted home network only.</li>
+      <li><strong>About 1 GB of free disk.</strong> The install downloads about 400 MB (voice models and Python packages) and takes 5 to 15 minutes.</li>
+      <li><strong>Windows:</strong> one admin (UAC) prompt near the end installs the <a href="../faq/#helper">safety helper</a>. Click Yes. If you decline, Handby still works, and the setup page says &ldquo;safety helper: not isolated&rdquo;; running the installer again adds it.</li>
+      <li><strong>Mac:</strong> the download is the same zip as for Windows for now. A notarized Mac installer (.pkg) comes later, and only that installer adds the safety helper, so for now a Mac install is &ldquo;not isolated&rdquo;. Testers have run the Mac install end to end; a voice call on a real Mac has not been confirmed in testing yet.</li>
+    </ul>
+    <p class="mut small">Optional: a free <a href="https://console.deepgram.com">Deepgram</a> key makes speech-to-text faster. Without it, speech-to-text runs on your computer.</p>
+    <p class="small"><strong>Tip:</strong> install Tailscale and TestFlight on the iPhone before you start (<a href="#phone">step 4</a>). The pairing code on the setup page works for 10 minutes; if it runs out, the page shows a new one.</p>
+  </div>
+</section>
+
+<section aria-labelledby="install">
+  <h2 id="install">1. Install on your computer</h2>
+  <div class="card main">
+    <h3 id="oneline">One line (recommended)</h3>
+    <p class="small">It downloads Handby 0.1.8, checks its SHA-256 against the one on this page and refuses to install if they differ, installs Handby with the defaults (your name from the computer's account, the agent it finds, Tailscale), installs Tailscale if it is missing (on a Mac without Homebrew it opens Tailscale's download page instead) and opens the Tailscale login.</p>
+    <div class="oslist">
+      <div data-os="win">
+        <h4>Windows <span class="mut">· paste into PowerShell (not as admin)</span></h4>
+        <div class="cmd"><pre tabindex="0">$env:HANDBY_RELEASE_URL = 'https://github.com/Peeyushmeher/handby/releases/download/v0.1.8'
+$env:HANDBY_SHA256 = '9c2bfe299301c04e8c99995fb05d6d6c176ab7faf65379b65655b7ca05540303'
+irm "$env:HANDBY_RELEASE_URL/get.ps1" | iex</pre><button class="pill acc copy" type="button" data-copy="$env:HANDBY_RELEASE_URL = &#x27;https://github.com/Peeyushmeher/handby/releases/download/v0.1.8&#x27;; $env:HANDBY_SHA256 = &#x27;9c2bfe299301c04e8c99995fb05d6d6c176ab7faf65379b65655b7ca05540303&#x27;; irm &quot;$env:HANDBY_RELEASE_URL/get.ps1&quot; | iex" hidden>Copy</button></div>
+      </div>
+      <div data-os="mac">
+        <h4>Mac <span class="mut">· paste into Terminal</span></h4>
+        <div class="cmd"><pre tabindex="0">export HANDBY_RELEASE_URL=https://github.com/Peeyushmeher/handby/releases/download/v0.1.8
+export HANDBY_SHA256=9c2bfe299301c04e8c99995fb05d6d6c176ab7faf65379b65655b7ca05540303
+curl -fsSL "$HANDBY_RELEASE_URL/get.sh" | sh</pre><button class="pill copy" type="button" data-copy="export HANDBY_RELEASE_URL=https://github.com/Peeyushmeher/handby/releases/download/v0.1.8; export HANDBY_SHA256=9c2bfe299301c04e8c99995fb05d6d6c176ab7faf65379b65655b7ca05540303; curl -fsSL &quot;$HANDBY_RELEASE_URL/get.sh&quot; | sh" hidden>Copy</button></div>
+        <p class="small mut">On a Mac for now: no safety helper (it comes with the notarized Mac installer, later), so the setup page says &ldquo;not isolated&rdquo;. A voice call on a real Mac has not been confirmed in testing yet.</p>
+      </div>
+    </div>
+  </div>
+
+  <details class="other" id="other">
+    <summary><span>Other ways to install: download the zip, or let your agent do it</span></summary>
+    <div>
+      <h3 id="download">Download the zip</h3>
+      <p>The zip's installer does the same as the one line, Tailscale included.</p>
+      <p><a class="pill big" href="https://github.com/Peeyushmeher/handby/releases/download/v0.1.8/handby-v0.1.8.zip">Download Handby 0.1.8 (zip)</a></p>
+      <dl class="kv">
+        <dt>File</dt><dd>handby-v0.1.8.zip, 2.3 MB, one zip for Windows and Mac</dd>
+        <dt>SHA-256</dt><dd class="hash">9c2bfe299301c04e8c99995fb05d6d6c176ab7faf65379b65655b7ca05540303</dd>
+      </dl>
+      <p class="small">Check the hash before you run anything. It must match the line above.</p>
+      <div class="oslist">
+        <div data-os="win"><h4>Windows</h4>
+          <div class="cmd"><pre tabindex="0">Get-FileHash "$HOME\Downloads\handby-v0.1.8.zip"</pre><button class="pill copy" type="button" hidden>Copy</button></div>
+          <p class="small">Extract the zip, then double-click <strong>Install Handby.cmd</strong>. The file is not signed yet, so Windows may ask &ldquo;Do you want to run this file?&rdquo;: click <strong>Run</strong>.</p>
+        </div>
+        <div data-os="mac"><h4>Mac</h4>
+          <div class="cmd"><pre tabindex="0">shasum -a 256 ~/Downloads/handby-v0.1.8.zip</pre><button class="pill copy" type="button" hidden>Copy</button></div>
+          <p class="small">Double-click the zip to extract it, then double-click <strong>Install Handby.command</strong>. It is not signed yet, so the first time macOS says it can't check it: click <strong>Done</strong>, open <strong>System Settings › Privacy &amp; Security</strong>, click <strong>Open Anyway</strong>, then double-click it again. Same Mac notes as above: no safety helper yet, Mac voice call not confirmed in testing yet.</p>
+        </div>
+      </div>
+
+      <h3 id="agent">Let your agent do it</h3>
+      <p>Paste this into Claude Code or Codex on the computer:</p>
+      <div class="cmd"><pre tabindex="0">Clone https://github.com/Peeyushmeher/handby and follow its SETUP_AGENT.md to set up Handby on this computer.</pre><button class="pill copy" type="button" hidden>Copy</button></div>
+      <p class="small">The agent asks you a few things first (which agent, which folder it works in, Tailscale or home Wi-Fi), runs the installer, checks each step and stops for what only you can do: the Tailscale login, the admin prompt, the phone app and the QR code. If it asks for a Deepgram key, that is optional: you can skip it. Never paste a key into the chat; the setup page has a field for it.</p>
+    </div>
+  </details>
+
+  <div class="card">
+    <h3>Where your agent works</h3>
+    <p class="small">By default your agent works in the folder <code>~/.handby/agent</code>; Handby writes its voice rules into that folder's <code>CLAUDE.md</code> or <code>AGENTS.md</code>, between markers, and keeps the rest of the file. The setup page shows the folder under <strong>Agent folder</strong>. To use another folder, run <code>handby init --agent-dir "&lt;folder&gt;"</code>.</p>
+  </div>
+</section>
+
+<section aria-labelledby="ts">
+  <h2 id="ts">2. Log in to Tailscale</h2>
+  <div class="card">
+    <p>A browser window opens with the Tailscale login. Log in with the account you will also use on your iPhone. Computer and phone must be on the <strong>same Tailscale account</strong>.</p>
+    <p class="small mut">Home Wi-Fi instead? The one line and the zip set up Tailscale. To use only your home Wi-Fi, switch afterwards with <code>handby init --network lan</code>, then pair with <code>handby pair</code>. Handby then works only while the phone is on the same network, and only on a network you trust. See <a href="../faq/#network">Tailscale or Wi-Fi</a>.</p>
+  </div>
+</section>
+
+<section aria-labelledby="setup">
+  <h2 id="setup">3. The setup page</h2>
+  <div class="card">
+    <p>When the install finishes, the setup page opens in your browser. It shows a big QR code and whether Tailscale, the agent and the phone are OK. Open it again any time with the <strong>Handby</strong> icon on your Desktop, with <code>handby pair</code>, or at <code>http://127.0.0.1:8787/setup</code> (only on that computer).</p>
+    <p class="small">Handby starts by itself each time you log in to the computer (a logon task on Windows, a login item on a Mac), so after a restart there is nothing to do.</p>
+    <p class="small">Optional: click <strong>make a free key</strong> for Deepgram and paste the key into the page. It never goes through your agent's chat.</p>
+  </div>
+</section>
+
+<section aria-labelledby="phone">
+  <h2 id="phone">4. Your iPhone</h2>
+  <ol class="steps">
+    <li class="stp"><div><p><strong>Tailscale:</strong> install the Tailscale app and log in with the same account as the computer. (Skip this on home Wi-Fi.)</p></div></li>
+    <li class="stp"><div><p><strong>The Handby app:</strong> install Apple's <strong>TestFlight</strong> app, then open the beta link and install <strong>Handby Voice</strong>.</p><p><a class="pill acc" href="https://testflight.apple.com/join/CKz3XVqD">Open the TestFlight beta</a></p></div></li>
+    <li class="stp"><div><p><strong>Pair:</strong> point the iPhone <strong>Camera</strong> at the QR code on the setup page and tap the banner. Allow the microphone, and allow Local Network if iOS asks (needed on home Wi-Fi). The code works once and for 10 minutes. Code expired? Click <strong>Show a new code</strong> on the setup page.</p></div></li>
+  </ol>
+</section>
+
+<section aria-labelledby="hello">
+  <h2 id="hello">5. Say hello</h2>
+  <div class="card">
+    <p>Tap the mic in the app and say &ldquo;hello&rdquo;. Your agent's answer is spoken on the phone.</p>
+    <p>To stop it at any time: the red Stop button in the app, or say &ldquo;stop stop stop&rdquo;.</p>
+    <p class="small">Before you rely on it, read <a href="../faq/#security">Security</a>: voice access is your agent's access to your computer.</p>
+  </div>
+</section>
+
+<section aria-labelledby="trouble">
+  <h2 id="trouble">If something is off</h2>
+  <details open><summary><span>Run <code>handby doctor</code> first</span></summary><div>
+    <p>It checks everything and every failed check says how to fix it. Right after an install, <code>handby</code> may not be on the PATH of the window you installed from: open a new terminal, or use the full path, <code>%USERPROFILE%\.handby\bin\handby.cmd</code> on Windows or <code>~/.handby/bin/handby</code> on a Mac.</p>
+  </div></details>
+  <details><summary><span>After a restart, or <code>handby</code> is not found</span></summary><div>
+    <p>Handby starts again by itself when you log in. To open the setup page: the <strong>Handby</strong> icon on the Desktop, or <code>http://127.0.0.1:8787/setup</code> in a browser on that computer. If a terminal says <code>handby</code> is not found, use the full path: <code>%USERPROFILE%\.handby\bin\handby.cmd pair</code> (Windows) or <code>~/.handby/bin/handby pair</code> (Mac).</p>
+  </div></details>
+  <details><summary><span>Nothing comes back when I talk</span></summary><div>
+    <p>Run <code>handby doctor</code> again, then read the log at <code>~/.handby/relay.log</code> (on Windows, <code>%USERPROFILE%\.handby\relay.log</code>). Check that your agent works on its own in a terminal, logged in.</p>
+  </div></details>
+  <details><summary><span>The phone can't reach the computer</span></summary><div>
+    <ul>
+      <li><strong>Tailscale:</strong> both devices must be logged in to the same account and Tailscale switched on, on both.</li>
+      <li><strong>Home Wi-Fi:</strong> the iPhone must be on the same network with no VPN on. Allow <strong>Local Network</strong> for the app in <strong>Settings › Privacy &amp; Security › Local Network</strong>; without it nothing works. On Windows, mark the network <strong>Private</strong> (Settings › Network). Guest Wi-Fi, client isolation and most office or hotel networks won't work.</li>
+      <li>If the computer's address changed on home Wi-Fi, pair again with <code>handby pair</code>. A DHCP reservation on your router prevents it.</li>
+    </ul>
+  </div></details>
+  <details><summary><span>The Mac drops the call</span></summary><div>
+    <p>Handby keeps the Mac awake while the phone is connected, but closing the lid on battery still puts it to sleep. Keep the lid open, or plug it in with an external display.</p>
+  </div></details>
+  <details><summary><span>A port is already in use</span></summary><div>
+    <p>Handby uses TCP 7880, 8787 and 8788 and UDP 50000 to 50100. If another program holds them, <code>handby doctor</code> says so; pick others with <code>handby init --ports 22880,28787,28788</code>.</p>
+  </div></details>
+  <details><summary><span>Adding the Deepgram key later</span></summary><div>
+    <p>Paste it on the setup page (<code>handby pair</code> opens it), or run <code>handby key</code> in your own terminal (hidden input). Saving restarts Handby by itself.</p>
+  </div></details>
+  <details><summary><span>Lost phone</span></summary><div>
+    <p>Run <code>handby devices</code> to see its device id, then <code>handby revoke &lt;device id&gt;</code>, or use Remove on the setup page. A phone with Face ID set up is asked first, and again every hour; if it never answers, it is removed after 24 hours.</p>
+  </div></details>
+  <details><summary><span>Uninstall</span></summary><div>
+    <p>Double-click <strong>Uninstall Handby.cmd</strong> (Windows) or <strong>Uninstall Handby.command</strong> (Mac) in the release folder. It asks what to remove: Handby only, or Tailscale and Claude Code too; <code>~/.claude</code> is kept. Or run <code>handby uninstall</code>; <code>handby uninstall --purge</code> also deletes <code>~/.handby</code>.</p>
+  </div></details>
+  <p>Still stuck? <a href="https://github.com/Peeyushmeher/handby/issues">Open an issue on GitHub</a> with the output of <code>handby doctor</code>. Don't paste keys.</p>
+</section>
+</main>
+
+<footer><div class="wrap">
+  <a href="../">Home</a><a href="../faq/">FAQ</a><a href="../faq/#security">Security</a><a href="https://github.com/Peeyushmeher/handby">Source on GitHub</a><a href="https://github.com/Peeyushmeher/handby/issues">Questions and bugs: GitHub issues</a>
+  <p>This site sets no cookies and runs no analytics or third-party scripts. It is hosted on GitHub Pages and downloads come from GitHub, which keep standard server logs. Handby is licensed Apache-2.0.</p>
+</div></footer>
+</body>
+</html>

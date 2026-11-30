@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>FAQ and security · Handby</title>
+<meta name="description" content="Questions about Handby: agents, costs, privacy, Tailscale or Wi-Fi, and the full security notes.">
+<meta name="theme-color" content="#f5f1ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#090808" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../assets/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
+<link rel="stylesheet" href="../assets/tokens.css">
+<link rel="stylesheet" href="../assets/site.css">
+<script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar"><div class="wrap">
+  <a class="brand" href="../">Handby</a>
+  <nav aria-label="Main"><a class="pill" href="../get-started/">Get started</a><a class="pill" href="./" aria-current="page">FAQ</a><a class="pill" href="https://github.com/Peeyushmeher/handby">GitHub</a></nav>
+</div></header>
+
+<main id="main" class="wrap narrow">
+<section>
+  <h1>FAQ</h1>
+  <p class="mut">Short answers, with links to the full docs. Jump to <a href="#security">Security</a>.</p>
+</section>
+
+<section aria-labelledby="basics">
+  <h2 id="basics">The basics</h2>
+  <details id="what"><summary><span>What is Handby, exactly?</span></summary><div>
+    <p>A voice line between your iPhone and a coding agent on your own computer. A small program runs on your Windows PC or Mac; a matching app runs on your iPhone. You pair them once with a QR code. Then you talk on the phone, your agent works on the computer, and its answers are spoken back to you.</p>
+    <p>Handby is only the line. It adds no agent framework, memory or tools: what your agent can do is your own setup.</p>
+  </div></details>
+  <details id="agents"><summary><span>Which agents work with it?</span></summary><div>
+    <p><strong>Claude Code</strong> and <strong>Codex CLI</strong> are tested. <strong>Gemini CLI</strong>, <strong>Aider</strong> and <strong>opencode</strong> are experimental presets, and you can point it at your own command. The agent must be installed and logged in on the computer. Details: <a href="https://github.com/Peeyushmeher/handby/blob/v0.1.8/docs/agents.md">docs/agents.md</a>.</p>
+  </div></details>
+  <details id="cost"><summary><span>What does it cost?</span></summary><div>
+    <p>Handby itself is free (Apache-2.0). You pay for what you already use or choose to add:</p>
+    <div class="tscroll"><table>
+      <thead><tr><th>Item</th><th>Cost per month</th><th>Source</th></tr></thead>
+      <tbody>
+        <tr><td>Claude Code: Claude Pro, Max 5x or Max 20x</td><td>$20 to $200</td><td>sourced: Claude's support pages</td></tr>
+        <tr><td>Codex CLI: with a ChatGPT plan, or an API key</td><td>$20 to $200, or API usage</td><td>estimate</td></tr>
+        <tr><td>Gemini CLI, Aider, opencode</td><td>free tiers, or your model provider's usage</td><td>estimate</td></tr>
+        <tr><td>Speech-to-text on your computer (the default)</td><td>$0</td><td>&nbsp;</td></tr>
+        <tr><td>Optional Deepgram key, about 60 minutes unmuted a day</td><td>about $9 to $14 (new accounts get free credit)</td><td>price sourced from deepgram.com; usage is an estimate</td></tr>
+        <tr><td>Spoken replies (local voice) and the call server (runs on your computer)</td><td>$0</td><td>&nbsp;</td></tr>
+        <tr><td>Tailscale Personal, or your home Wi-Fi</td><td>$0</td><td>sourced: tailscale.com pricing</td></tr>
+      </tbody>
+    </table></div>
+  </div></details>
+  <details id="deepgram"><summary><span>Do I need a Deepgram account?</span></summary><div>
+    <p>No. Without a key, speech-to-text runs on your computer with a local Whisper model; it is slower. That model (about 460 MB) downloads once from Hugging Face during the install. A free Deepgram key makes it faster: paste it on the setup page.</p>
+  </div></details>
+  <details id="network"><summary><span>Tailscale or home Wi-Fi?</span></summary><div>
+    <p><strong>Tailscale</strong> (suggested) works from anywhere: home, mobile data, another Wi-Fi. Install it on the computer and the iPhone and log in with the <strong>same account</strong> on both. Tailscale Personal is free for personal use.</p>
+    <p><strong>Home Wi-Fi</strong> needs nothing extra, but works only while the phone is on the same network, and only on a network you trust: call signalling there is unencrypted, so someone on the same Wi-Fi who captures it could join as your phone for a couple of minutes. On shared Wi-Fi, use Tailscale. Details: <a href="https://github.com/Peeyushmeher/handby/blob/v0.1.8/docs/network.md">docs/network.md</a>.</p>
+  </div></details>
+  <details id="privacy"><summary><span>Where do my voice and files go?</span></summary><div>
+    <ul>
+      <li>Your voice goes from the phone to your computer only, over Tailscale or your Wi-Fi. There is no server run by the developer, no telemetry and no update check.</li>
+      <li>Speech-to-text runs on your computer, or in your own Deepgram account if you add a key.</li>
+      <li>The transcribed words go to your agent, and from there to your agent's vendor under your account, as when you type to it.</li>
+      <li>Spoken replies are made on your computer.</li>
+      <li>Photos and files you send from the phone are saved on your computer for your agent to read.</li>
+      <li>Two optional features send data elsewhere, only when you use them: <strong>Phone calls</strong> through a calls service run by whoever invited you, and <strong>Feedback</strong> in the app, which goes where you choose.</li>
+    </ul>
+    <p>The full list: <a href="https://github.com/Peeyushmeher/handby/blob/v0.1.8/docs/privacy.md">docs/privacy.md</a>.</p>
+  </div></details>
+  <details id="helper"><summary><span>What is the safety helper?</span></summary><div>
+    <p>A small service that runs as another user on your computer. It keeps the phone's key, Stop, the approval settings and spending limits where your agent can't reach or change them. On Windows the installer adds it with one admin prompt. On a Mac it comes only with the Mac installer (.pkg), which is not out yet. Without it, Handby works, and the setup page says &ldquo;safety helper: not isolated&rdquo;. See <a href="#security">Security</a>.</p>
+  </div></details>
+  <details id="approvals"><summary><span>Can I make risky actions need my OK?</span></summary><div>
+    <p>Yes, on the computer side: actions can be set to need a spoken &ldquo;yes&rdquo; with a word, Face ID on the phone, or your OK at the computer only. The approval card in the iPhone app is still to come. Details: <a href="https://github.com/Peeyushmeher/handby/blob/v0.1.8/docs/approvals.md">docs/approvals.md</a>.</p>
+  </div></details>
+  <details id="platforms"><summary><span>Android? Intel Mac? Linux?</span></summary><div>
+    <ul>
+      <li><strong>Android:</strong> not yet.</li>
+      <li><strong>Intel Macs:</strong> no. Handby needs Apple Silicon (M1 or newer) and macOS 15 or newer, because the voice parts it uses ship only for those.</li>
+      <li><strong>Windows:</strong> Windows 10 or 11, x64.</li>
+    </ul>
+  </div></details>
+  <details id="signed"><summary><span>Are the installers signed?</span></summary><div>
+    <p>Not yet. Windows may ask &ldquo;Do you want to run this file?&rdquo; (click Run), and macOS needs <strong>Open Anyway</strong> once in System Settings › Privacy &amp; Security. A notarized Mac installer (.pkg) comes later. Every file the installer downloads is checked against a pinned SHA-256, and the install stops on a mismatch. You can check the zip itself against the SHA-256 on the <a href="../get-started/#download">Get started</a> page.</p>
+  </div></details>
+  <details id="coming"><summary><span>What's not done yet?</span></summary><div>
+    <p>Handby 0.1.8 is pre-release. Still to come: signed installers, the notarized Mac installer with the safety helper, a Mac menu-bar and Windows tray app, the approval card in the iPhone app, and Android. The iPhone app is in a public TestFlight beta.</p>
+  </div></details>
+  <details id="opensource"><summary><span>Is it open source? Where do I ask questions?</span></summary><div>
+    <p>Yes, Apache-2.0: <a href="https://github.com/Peeyushmeher/handby">github.com/Peeyushmeher/handby</a>. Coding agents are not bundled; each is its vendor's software under its own terms. Questions, bugs and ideas: <a href="https://github.com/Peeyushmeher/handby/issues">GitHub issues</a>.</p>
+  </div></details>
+</section>
+
+<section aria-labelledby="security">
+  <h2 id="security">Security: read this before you pair a phone</h2>
+  <div class="card warn">
+    <h3>Voice access is your agent's access to your computer</h3>
+    <p>Whatever your agent may do, like reading files, running commands or pushing code, anyone who can talk through your paired phone can ask it to do. Handby runs your agent with its permission prompts off (for example Claude Code with <code>--dangerously-skip-permissions</code>), so a spoken sentence can run commands. Set your agent up with that in mind.</p>
+  </div>
+  <div class="grid">
+    <div class="card"><h3>Prompt injection</h3><p>Links, web pages, pasted text and files you send from the phone can contain instructions written by someone else. Handby's voice rules tell your agent to treat them as data, not orders, but no agent follows that perfectly.</p></div>
+    <div class="card"><h3>Pairing</h3><p>A one-time code (128-bit, valid 10 minutes, single use) shown as a QR code. The phone trades it for a device secret kept in the iPhone Keychain; the computer stores only its SHA-256 hash. One phone at a time: pairing a new phone removes the old one, and while a phone is paired, a new pairing needs Face ID on it.</p></div>
+    <div class="card"><h3>Lost phone</h3><p><code>handby revoke &lt;device id&gt;</code> (see <code>handby devices</code>) or Remove on the setup page. A phone with Face ID set up is asked first, and again every hour; if it never answers, it is removed after 24 hours.</p></div>
+    <div class="card"><h3>Stop</h3><p>The red Stop button in the app, saying &ldquo;stop stop stop&rdquo;, or the setup page stops the running agent turn, drops queued requests and refuses waiting approvals until you resume.</p></div>
+    <div class="card"><h3>Home Wi-Fi is for a trusted network only</h3><p>In Wi-Fi mode, call signalling is plain, unencrypted WebSocket, so someone on the same Wi-Fi who captures it could join as your phone with a 2-minute token. On shared Wi-Fi, use Tailscale.</p></div>
+    <div class="card"><h3>Where it listens</h3><p>The computer listens only on <code>127.0.0.1</code> and your Tailscale or home network address, never on all network interfaces.</p></div>
+  </div>
+  <div class="card" id="hijack">
+    <h3>Face ID is not a wall against a hijacked agent (yet)</h3>
+    <p>Approvals, Stop, spending limits and the other safety settings live on your computer as your user, and so does your agent. They stop an agent that asks first and a mistaken one. A hijacked agent (for example, by a web page it read) could edit their files or talk to them directly.</p>
+    <p>Handby makes that loud, not silent: a new phone, resuming after Stop, removing the phone and asking less often all need Face ID on the paired phone; Stop survives a restart; and most changes to those files made outside Handby are spoken on your phone. A determined hijacked agent can still get round all of it, because it runs as you.</p>
+    <p>The <strong>safety helper</strong> prevents that: it runs as another user and holds the phone's key, Stop, the limits and the call key where your agent can't reach them. On Windows the installer adds it with one admin prompt. On a Mac it comes with the Mac installer (.pkg), which is not out yet; until then a Mac install is &ldquo;not isolated&rdquo;. Details: <a href="https://github.com/Peeyushmeher/handby/blob/v0.1.8/docs/approvals.md">docs/approvals.md</a>.</p>
+  </div>
+  <p class="small mut footnote">Found a security problem? Please open a <a href="https://github.com/Peeyushmeher/handby/issues">GitHub issue</a> without exploit details and ask for a private channel.</p>
+</section>
+</main>
+
+<footer><div class="wrap">
+  <a href="../">Home</a><a href="../get-started/">Get started</a><a href="https://github.com/Peeyushmeher/handby">Source on GitHub</a><a href="https://github.com/Peeyushmeher/handby/issues">Questions and bugs: GitHub issues</a>
+  <p>This site sets no cookies and runs no analytics or third-party scripts. It is hosted on GitHub Pages and downloads come from GitHub, which keep standard server logs. Handby is licensed Apache-2.0.</p>
+</div></footer>
+</body>
+</html>

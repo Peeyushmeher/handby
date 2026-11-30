@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Handby: talk to the coding agent on your computer from your iPhone</title>
+<meta name="description" content="Handby is the voice line between your iPhone and the coding agent on your own Windows PC or Mac. You talk; your agent does the work and answers out loud.">
+<meta property="og:title" content="Handby">
+<meta property="og:description" content="The voice line between your iPhone and the coding agent on your own computer.">
+<meta name="theme-color" content="#f5f1ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#090808" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar"><div class="wrap">
+  <a class="brand" href="./">Handby</a>
+  <nav aria-label="Main"><a class="pill" href="get-started/">Get started</a><a class="pill" href="faq/">FAQ</a><a class="pill" href="https://github.com/Peeyushmeher/handby">GitHub</a></nav>
+</div></header>
+
+<main id="main">
+<div class="hero wrap">
+  <div class="orbbox"><canvas id="orb" aria-hidden="true"></canvas></div>
+  <h1>Talk to your coding agent from your iPhone.</h1>
+  <p class="lede">Handby is the voice line between your iPhone and the coding agent on your own Windows PC or Mac. You talk. The agent you already use, like Claude Code or Codex, does the work on your computer and answers out loud.</p>
+  <div class="ctas">
+    <a class="pill acc big" href="get-started/">Get started</a>
+    <a class="pill big" href="get-started/#phone">Setting up the iPhone</a>
+  </div>
+  <p class="note">Free and open source (Apache-2.0). Pre-release: version 0.1.8.</p>
+</div>
+
+<section class="wrap" aria-labelledby="what">
+  <h2 id="what">Your agent, by voice</h2>
+  <div class="showcase">
+    <figure class="phone">
+      <div class="screen" role="img" aria-label="Illustration of the Handby talk screen on an iPhone while you talk: the computer's name, the orange orb, the word Listening, the agent's last reply, and the round Mute, Pause voice and Stop agent buttons.">
+        <div class="ph-top"><span class="chip"><span class="dot"></span>Desktop</span><span class="cb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></span></div>
+        <div class="ph-orb"></div>
+        <p class="ph-title">Listening</p>
+        <p class="ph-sub">Go ahead, I'm with you.</p>
+        <div class="ph-reply">Done. The tests pass, and I pushed the fix to your branch.</div>
+        <div class="ph-ctl">
+          <span class="prc"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M3 3l18 18"/></svg></i>Mute</span>
+          <span class="prc"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 5v14M15 5v14"/></svg></i>Pause voice</span>
+          <span class="prc"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></i>Stop agent</span>
+        </div>
+      </div>
+      <figcaption>The talk screen in the iPhone app (illustration).</figcaption>
+    </figure>
+  <div class="grid two">
+    <div class="card"><h3>Your agent does the work</h3><p>Handby is only the line. Claude Code and Codex CLI are tested; Gemini CLI, Aider and opencode work as experimental presets, or bring your own command. What your agent can do is up to you.</p></div>
+    <div class="card"><h3>Answers out loud</h3><p>Replies are spoken by a voice that runs on your computer. Speech-to-text runs on your computer too; a free Deepgram key is optional and makes it faster. The agent can send files to your phone.</p></div>
+    <div class="card"><h3>You stay in control</h3><p>The red Stop button in the app, or saying &ldquo;stop stop stop&rdquo;, halts the running turn and drops anything queued. Mute and pause from the Lock Screen.</p></div>
+    <div class="card"><h3>No server in the middle</h3><p>Audio, pairing and files travel only between your phone and your computer, over your <a href="faq/#network">Tailscale network or your home Wi-Fi</a>. No server run by the developer, no telemetry, no update check. <a href="faq/#privacy">Where your data goes</a>.</p></div>
+  </div>
+  </div>
+</section>
+
+<section class="wrap" aria-labelledby="how">
+  <h2 id="how">How it works</h2>
+  <ol class="steps">
+    <li class="stp"><div><h3>Install it on your computer</h3><p>One line in PowerShell or Terminal, a download, or ask your agent to set it up. About 10 minutes.</p></div></li>
+    <li class="stp"><div><h3>Pair your iPhone once</h3><p>Install the app from TestFlight, then scan the QR code on your computer's setup page with the Camera.</p></div></li>
+    <li class="stp"><div><h3>Talk</h3><p>From the couch, the kitchen, or anywhere with Tailscale. Your agent answers on your phone.</p></div></li>
+  </ol>
+  <p class="ctas"><a class="pill acc big" href="get-started/">Get started</a></p>
+</section>
+
+<section class="wrap" aria-labelledby="sec">
+  <div class="card warn">
+    <h2 id="sec">Before you pair a phone</h2>
+    <p><strong>Voice access is your agent's access to your computer.</strong> Whatever your agent may do, like reading files, running commands or pushing code, anyone who can talk through your paired phone can ask it to do. Handby runs your agent with its permission prompts off.</p>
+    <p><a href="faq/#security">Read the full security notes</a></p>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">
+  <a href="get-started/">Get started</a><a href="faq/">FAQ</a><a href="faq/#security">Security</a><a href="https://github.com/Peeyushmeher/handby">Source on GitHub</a><a href="https://github.com/Peeyushmeher/handby/issues">Questions and bugs: GitHub issues</a>
+  <p>This site sets no cookies and runs no analytics or third-party scripts. It is hosted on GitHub Pages and downloads come from GitHub, which keep standard server logs. Handby is licensed Apache-2.0.</p>
+</div></footer>
+</body>
+</html>

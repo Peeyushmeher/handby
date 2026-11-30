@@ -1,0 +1,1 @@
+exclude: [BUILD-NOTES.md, check.py, render_check.mjs]
