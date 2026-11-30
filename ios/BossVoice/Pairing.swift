@@ -69,9 +69,10 @@ struct PairingBook: Codable, Equatable {
 
     var active: Pairing? { computers.first { $0.deviceID == activeID } }
 
-    /// Adds or replaces, and makes it the active one.
+    /// Adds or replaces, and makes it the active one. Replaces only the same computer: same host (reinstalled, new
+    /// certificate), same certificate (new address) or same device id. Never by name: the link chooses the name.
     mutating func add(_ p: Pairing) {
-        computers.removeAll { $0.baseURL == p.baseURL || $0.deviceID == p.deviceID }
+        computers.removeAll { $0.deviceID == p.deviceID || Self.isSameComputer($0, host: p.baseURL.host, certSHA256: p.certSHA256) }
         computers.append(p)
         activeID = p.deviceID
     }
@@ -80,6 +81,16 @@ struct PairingBook: Codable, Equatable {
     mutating func remove(_ deviceID: String) {
         computers.removeAll { $0.deviceID == deviceID }
         if active == nil { activeID = computers.first?.deviceID }
+    }
+
+    /// The pairing a scan of this host / certificate would replace (shown in the confirm text).
+    func replaced(host: String?, certSHA256: String?) -> Pairing? {
+        computers.first { Self.isSameComputer($0, host: host, certSHA256: certSHA256) }
+    }
+
+    private static func isSameComputer(_ old: Pairing, host: String?, certSHA256: String?) -> Bool {
+        (host != nil && old.baseURL.host?.lowercased() == host?.lowercased())
+            || (certSHA256 != nil && old.certSHA256?.lowercased() == certSHA256?.lowercased())
     }
 
     mutating func select(_ deviceID: String) {
@@ -105,13 +116,14 @@ extension SecretStore {
     /// The active pairing.
     func load() -> Pairing? { loadBook().active }
     func save(_ p: Pairing) throws { var b = loadBook(); b.add(p); try saveBook(b) }
-    /// Forgets the active pairing only (Unpair, or a 401 from that computer).
-    func clear() {
+    /// Forgets one computer (removed in Settings, or a 401 from that computer).
+    func forget(_ deviceID: String) {
         var b = loadBook()
-        guard let id = b.activeID else { return }
-        b.remove(id)
+        b.remove(deviceID)
         try? saveBook(b)
     }
+    /// Forgets the active pairing only.
+    func clear() { if let id = loadBook().activeID { forget(id) } }
 }
 
 struct KeychainError: Error { let status: OSStatus }
@@ -187,6 +199,16 @@ func keyRequest(_ p: Pairing, signer: ApprovalSigner) -> URLRequest {
 
 /// POST /stop or /resume: the kill switch, which works even when the relay is down or not to be trusted.
 func controlRequest(_ p: Pairing, _ cmd: ControlCommand) -> URLRequest { bearerPost(p, cmd.rawValue) }
+
+/// POST /forget: the computer drops this phone. No device id: the bearer says which phone, so a phone can
+/// only ever remove itself.
+func forgetRequest(_ p: Pairing) -> URLRequest { bearerPost(p, "forget") }
+
+/// told = the computer dropped this phone (200) or no longer knew it (401). Anything else (offline, an older
+/// computer's 404, a pre-helper phone's 403) = it may still list this phone.
+enum ForgetStatus: Equatable { case told, notTold }
+
+func readForgetStatus(_ status: Int?) -> ForgetStatus { status == 200 || status == 401 ? .told : .notTold }
 
 /// What a /key answer means. `old` = a computer without the safety helper (404/405): the data message is the way.
 enum KeyRegistration: Equatable { case ok, conflict, old, failed }

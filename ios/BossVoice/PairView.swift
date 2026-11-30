@@ -81,7 +81,7 @@ struct PairView: View {
             }
             Button("Cancel", role: .cancel) { tappedLink = nil }
         } message: {
-            Text(tappedLink.flatMap(pairLinkConfirmation) ?? "That isn't a pairing link.")
+            Text(tappedLink.flatMap { pairLinkConfirmation($0, book: PairingBook(computers: session.computers)) } ?? "That isn't a pairing link.")
         }
     }
 

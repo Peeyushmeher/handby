@@ -246,8 +246,11 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         guard let p = pairing else { throw PairingError.unauthorized }
         let http = PinnedTrust.session(certSHA256: p.certSHA256)
         defer { if http !== URLSession.shared { http.finishTasksAndInvalidate() } }
-        let (data, resp) = try await http.data(for: tokenRequest(p))
-        let token = try readTokenResponse(status: (resp as? HTTPURLResponse)?.statusCode ?? 0, data: data, store: store)
+        let out: (Data, URLResponse)
+        do { out = try await http.data(for: tokenRequest(p)) } catch { throw PinnedTrust.explain(error, http) }
+        let (data, resp) = out
+        let token = try readTokenResponse(status: (resp as? HTTPURLResponse)?.statusCode ?? 0, data: data, store: store,
+                                      deviceID: p.deviceID)
         phoneCardFor = token.phone_card == true ? p.deviceID : nil
         try AudioMix.configureSession()
         try await room.connect(url: token.serverUrl, token: token.participantToken)
@@ -275,7 +278,7 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         }
         link = status
         lastError = status.message(pcName: name)
-        if status == .needsPairing {
+        if status == .needsPairing || status == .pinMismatch {  // retrying can't fix either: stop, say pair again
             await goIdle()
             reloadPairings() // readTokenResponse already forgot it; the next computer (if any) takes over
         }
@@ -322,8 +325,12 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         let http = PinnedTrust.session(certSHA256: q.certSHA256)
         defer { if http !== URLSession.shared { http.finishTasksAndInvalidate() } }
         do {
-            let (data, resp) = try await http.data(for: pairRequest(q, deviceName: UIDevice.current.name,
-                                                                 signer: ApprovalCenter.shared.signer))
+            let out: (Data, URLResponse)
+            do {
+                out = try await http.data(for: pairRequest(q, deviceName: UIDevice.current.name,
+                                                           signer: ApprovalCenter.shared.signer))
+            } catch { throw PinnedTrust.explain(error, http) }
+            let (data, resp) = out
             let p = try readPairResponse(q, status: (resp as? HTTPURLResponse)?.statusCode ?? 0, data: data)
             if state != .idle { await goIdle() } // a new computer: drop the call to the old one
             try store.save(p)
@@ -337,18 +344,27 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
             return "Too many tries. Wait a minute, then scan again."
         } catch {
             let status = classifyFailure(error, mode: q.mode, onLocalLink: onLocalLink, localNetworkDenied: false)
+            if status == .pinMismatch {  // a new scan: the code on screen is older than the computer's security code
+                return "That code is old. On \(q.pcName), run \(pairCommand) again and scan the new code."
+            }
             return status?.message(pcName: q.pcName) ?? plainMessage(error, pcName: q.pcName) + " \(errorCodes(error))"
         }
     }
 
-    /// Forgets one computer on this phone (the computer can also revoke it on its side).
+    /// Forgets one computer on this phone first (never waits on it), then tells it to drop this phone.
+    /// Hang up first, so the computer's "phone removed" isn't spoken into the call.
     func remove(_ deviceID: String) async {
+        guard let p = store.loadBook().computers.first(where: { $0.deviceID == deviceID }) else { return }
         if deviceID == pairing?.deviceID { await goIdle() }
-        var b = store.loadBook()
-        b.remove(deviceID)
-        try? store.saveBook(b)
+        store.forget(deviceID)
         reloadPairings()
         link = initialLink(store)
+        lastError = nil
+        let status = await bearerStatus(p, forgetRequest(p))  // pinned, 8 s; the secret now lives only in `p`
+        if readForgetStatus(status) == .notTold {
+            lastError = "Removed \(p.pcName) from this phone, but it didn't answer, so it may still list this phone. "
+                + "On it, run \"\(appSlug) devices\" and \"\(appSlug) admin revoke <id>\"."
+        }
     }
 
     /// Talk to another paired computer from now on.
@@ -887,7 +903,7 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
 
 /// What the main screen tells the user when voice can't connect.
 enum LinkStatus: Equatable {
-    case ok, needsPairing, offHomeNetwork, pcNotAnswering, localNetworkDenied, tailscaleUnreachable
+    case ok, needsPairing, offHomeNetwork, pcNotAnswering, localNetworkDenied, tailscaleUnreachable, pinMismatch
 
     func message(pcName: String) -> String {
         switch self {
@@ -897,13 +913,15 @@ enum LinkStatus: Equatable {
         case .pcNotAnswering:
             "\(pcName) isn't answering. Check it's on and running, and on this Wi-Fi. If its address changed, scan the code again."
         case .localNetworkDenied: "Local Network access is off. Turn it on in Settings › Privacy & Security › Local Network."
+        case .pinMismatch:
+            "\(pcName)'s security code changed, so this phone won't talk to it. Show a new pairing code on \(pcName) and pair again."
         case .tailscaleUnreachable:
             "Can't reach \(pcName). Open the Tailscale app on this phone, turn it on, and sign in with the same account as \(pcName)."
         }
     }
 }
 
-enum PairingError: Error, Equatable { case unauthorized, http(Int) }
+enum PairingError: Error, Equatable { case unauthorized, http(Int), pinRejected }
 
 struct TokenResponse: Decodable {
     let serverUrl: String
@@ -913,9 +931,10 @@ struct TokenResponse: Decodable {
 
 func initialLink(_ store: SecretStore) -> LinkStatus { store.load() == nil ? .needsPairing : .ok }
 
-/// 401 = revoked or stale secret: forget the pairing so the app shows "Scan again" and stops retrying.
-func readTokenResponse(status: Int, data: Data, store: SecretStore) throws -> TokenResponse {
-    if status == 401 { store.clear(); throw PairingError.unauthorized }
+/// 401 = revoked or stale secret: forget that computer (not whichever is active by the time the answer lands)
+/// so the app shows "Scan again" and stops retrying.
+func readTokenResponse(status: Int, data: Data, store: SecretStore, deviceID: String) throws -> TokenResponse {
+    if status == 401 { store.forget(deviceID); throw PairingError.unauthorized }
     guard status == 200 else { throw PairingError.http(status) }
     return try JSONDecoder().decode(TokenResponse.self, from: data)
 }
@@ -933,6 +952,9 @@ func readPairResponse(_ q: PairPayload, status: Int, data: Data) throws -> Pairi
 /// "you're not on Wi-Fi/Ethernet", "iOS blocked Local Network", and "the PC isn't answering".
 func classifyFailure(_ error: Error, mode: NetMode, onLocalLink: Bool, localNetworkDenied: Bool) -> LinkStatus? {
     if error as? PairingError == .unauthorized { return .needsPairing }
+    if error as? PairingError == .pinRejected { return .pinMismatch }  // not a bare cancel: hang-ups cancel too
+    let badCert: [URLError.Code] = [.secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate]
+    if let code = (error as? URLError)?.code, badCert.contains(code) { return .pinMismatch }
     let unreachable: [URLError.Code] = [.cannotConnectToHost, .timedOut, .networkConnectionLost,
                                         .notConnectedToInternet, .cannotFindHost]
     guard let code = (error as? URLError)?.code, unreachable.contains(code) else { return nil }
@@ -963,10 +985,12 @@ func fromRelay(_ identity: String?) -> Bool { identity == "relay" }
 
 /// O-0138 S5: a link tapped outside the app (a web page, a message) must not silently pair and switch computers.
 /// The confirm text names the computer and where it is, or nil if it isn't a pairing link.
-func pairLinkConfirmation(_ raw: String) -> String? {
+func pairLinkConfirmation(_ raw: String, book: PairingBook = PairingBook()) -> String? {
     guard let q = parsePairURL(raw) else { return nil }
+    let old = book.replaced(host: q.baseURL.host, certSHA256: q.certSHA256)
     return "Pair with \"\(q.pcName)\" at \(q.baseURL.host ?? "?")? Only say yes if you are setting up your own "
         + "computer right now and it shows this name. Your next conversations will go to it."
+        + (old.map { " This replaces your pairing with \($0.pcName) at \($0.baseURL.host ?? "?")." } ?? "")
 }
 
 /// O-0146 voice picker: the five free voices on the computer (relay/voices.py ids). Order = the Settings list.
@@ -1048,11 +1072,12 @@ func plainMessage(_ error: Error, pcName: String) -> String {
         return status >= 500 ? "\(pcName) had a problem. Restart \(appName) on it and try again."
             : "\(pcName) said no (error \(status)). Try pairing again."
     }
+    if error as? PairingError == .pinRejected { return LinkStatus.pinMismatch.message(pcName: pcName) }
     let fallback = "Something went wrong talking to \(pcName). Try again."
     guard let code = (error as? URLError)?.code else { return fallback }
     switch code {
-    case .cancelled, .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate:
-        return "\(pcName) didn't prove it's the computer you paired with. If you reinstalled \(appName) there, pair again."
+    case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate:
+        return LinkStatus.pinMismatch.message(pcName: pcName)
     case .notConnectedToInternet: return "This phone is offline. Connect to Wi-Fi or mobile data."
     case .timedOut, .cannotConnectToHost, .cannotFindHost, .networkConnectionLost:
         return "Can't reach \(pcName). Check it's on and \(appName) is running."

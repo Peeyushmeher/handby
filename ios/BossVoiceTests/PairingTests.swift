@@ -126,19 +126,20 @@ final class AppPairingTests: XCTestCase {
     func testUnauthorizedClearsPairing() throws {
         let store = MemoryStore()
         try store.save(lan)
-        XCTAssertThrowsError(try readTokenResponse(status: 401, data: Data("{}".utf8), store: store)) {
+        XCTAssertThrowsError(try readTokenResponse(status: 401, data: Data("{}".utf8), store: store, deviceID: "d1")) {
             XCTAssertEqual($0 as? PairingError, .unauthorized)
             XCTAssertEqual(classifyFailure($0, mode: .lan, onLocalLink: true, localNetworkDenied: false), .needsPairing)
         }
         XCTAssertNil(store.load())
         // a good answer keeps the pairing and decodes
         try store.save(lan)
-        let ok = try readTokenResponse(status: 200, data: Data(#"{"serverUrl":"ws://192.168.1.20:17880","participantToken":"t"}"#.utf8), store: store)
+        let ok = try readTokenResponse(status: 200, data: Data(#"{"serverUrl":"ws://192.168.1.20:17880","participantToken":"t"}"#.utf8), store: store,
+                                       deviceID: "d1")
         XCTAssertEqual(ok.serverUrl, "ws://192.168.1.20:17880")
         XCTAssertEqual(ok.participantToken, "t")
         XCTAssertNotNil(store.load())
         // other HTTP errors (429, 500) keep the pairing too
-        XCTAssertThrowsError(try readTokenResponse(status: 429, data: Data(), store: store))
+        XCTAssertThrowsError(try readTokenResponse(status: 429, data: Data(), store: store, deviceID: "d1"))
         XCTAssertNotNil(store.load())
     }
 

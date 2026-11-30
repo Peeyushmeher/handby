@@ -1,4 +1,5 @@
 import CryptoKit
+import LocalAuthentication
 import XCTest
 @testable import BossVoice
 
@@ -149,5 +150,99 @@ final class ApprovalTests: XCTestCase {
         center.postKey = { _ in 409 }
         await center.connected()
         XCTAssertNotNil(center.keyProblem)  // a different key on file: pair again
+        center.postKey = { _ in 200 }
+        await center.connected()
+        XCTAssertNil(center.keyProblem)  // paired again: the computer has this key now
+    }
+
+    /// Face ID changed: the key still loads but every signature fails with no prompt.
+    func testDeadKeyClassification() {
+        let os = { (c: OSStatus) in NSError(domain: NSOSStatusErrorDomain, code: Int(c)) }
+        XCTAssertFalse(approvalKeyIsDead(os(errSecAuthFailed), biometryChanged: false))  // a face that didn't match
+        XCTAssertTrue(approvalKeyIsDead(os(errSecItemNotFound), biometryChanged: false))
+        XCTAssertTrue(approvalKeyIsDead(NSError(domain: "CryptoTokenKit", code: -3), biometryChanged: false))
+        XCTAssertTrue(approvalKeyIsDead(CryptoKitError.underlyingCoreCryptoError(error: errSecItemNotFound),
+                                        biometryChanged: false))
+        XCTAssertTrue(approvalKeyIsDead(NSError(domain: "x", code: 1), biometryChanged: true))
+        // he cancelled, or his face didn't match: the key is fine
+        XCTAssertFalse(approvalKeyIsDead(os(errSecUserCanceled), biometryChanged: true))
+        XCTAssertFalse(approvalKeyIsDead(LAError(.userCancel), biometryChanged: true))
+        XCTAssertFalse(approvalKeyIsDead(LAError(.authenticationFailed), biometryChanged: false))
+        XCTAssertFalse(approvalKeyIsDead(NSError(domain: "x", code: 1), biometryChanged: false))
+    }
+
+    private struct FailingSigner: ApprovalSigner {
+        let error: Error
+        let inner = SoftwareSigner()
+        var keyID: String { inner.keyID }
+        var publicKeyX963: Data { inner.publicKeyX963 }
+        func sign(_: Data, reason _: String) throws -> Data { throw error }
+    }
+
+    func testDeadKeyIsReplacedAndSaysPairAgainAndSendsNothing() async throws {
+        let dead = FailingSigner(error: NSError(domain: NSOSStatusErrorDomain, code: Int(errSecItemNotFound)))
+        let fresh = SoftwareSigner()
+        var renewed = 0
+        let center = ApprovalCenter(signer: dead, renew: { renewed += 1; return fresh })
+        var sent: [Data] = []
+        center.send = { sent.append($0) }
+        center.handle(request())
+        let card = try XCTUnwrap(center.cards.first)
+        let answer = await center.approve(card)
+        let err = try XCTUnwrap(answer)
+        XCTAssertTrue(err.contains("Pair again"), err)
+        XCTAssertEqual(center.keyProblem, err)
+        XCTAssertEqual(renewed, 1)
+        XCTAssertEqual(center.signer?.keyID, fresh.keyID)  // the next pairing carries the new key
+        XCTAssertTrue(sent.isEmpty)  // nothing approved
+        XCTAssertEqual(center.cards.count, 1)  // still there: he can refuse it
+    }
+
+    func testCancelledFaceIDKeepsTheKey() async throws {
+        let s = FailingSigner(error: LAError(.userCancel))
+        var renewed = 0
+        let center = ApprovalCenter(signer: s, renew: { renewed += 1; return SoftwareSigner() })
+        center.handle(request())
+        let err = await center.approve(try XCTUnwrap(center.cards.first))
+        XCTAssertEqual(err, "Face ID didn't confirm it, so nothing was approved.")
+        XCTAssertEqual(renewed, 0)
+        XCTAssertEqual(center.signer?.keyID, s.keyID)
+        XCTAssertNil(center.keyProblem)
+    }
+
+    private func itemCard(id: String = "item1") -> Data {
+        let exp = Int(Date().timeIntervalSince1970 + 120)
+        let payload = #"{"action":"confirm_item","expires_at":\#(exp),"id":"\#(id)","params":{"item":"Kleenex"},"pc":"Mac","summary":"","tier":1,"v":1}"#
+        return try! JSONSerialization.data(withJSONObject: ["type": "approval_request", "v": 1, "id": id,
+                                                            "payload": payload, "expires_at": exp])
+    }
+
+    /// Yes on the item keeps the sheet up until the payment card shows in it. Never Face ID without his tap.
+    func testYesOnItemWaitsForThePaymentButNeverApprovesIt() async throws {
+        let center = ApprovalCenter(signer: SoftwareSigner())
+        var sent: [Data] = []
+        center.send = { sent.append($0) }
+        center.handle(itemCard())
+        let err = await center.approve(try XCTUnwrap(center.cards.first))
+        XCTAssertNil(err)
+        XCTAssertTrue(center.cards.isEmpty)
+        XCTAssertTrue(center.awaitingPayment)  // the sheet stays: "Waiting for the payment…"
+        center.handle(request())
+        XCTAssertFalse(center.awaitingPayment)
+        XCTAssertEqual(center.cards.first?.action, "payment")  // shown in the same sheet
+        XCTAssertEqual(sent.count, 1)  // only the item tap: the payment waits for his Approve
+    }
+
+    func testPaymentAlreadyQueuedNeedsNoWaitAndNoForAnItemStopsIt() async throws {
+        let center = ApprovalCenter(signer: SoftwareSigner())
+        center.handle(itemCard())
+        center.handle(request())  // the agent was faster than his tap
+        _ = await center.approve(try XCTUnwrap(center.cards.first))
+        XCTAssertFalse(center.awaitingPayment)
+        XCTAssertEqual(center.cards.first?.action, "payment")
+        center.close(center.cards[0].id)
+        center.handle(itemCard(id: "item2"))
+        await center.deny(try XCTUnwrap(center.cards.first))
+        XCTAssertFalse(center.awaitingPayment)
     }
 }

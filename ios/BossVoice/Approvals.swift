@@ -16,6 +16,35 @@ protocol ApprovalSigner {
     var publicKeyX963: Data { get }
     /// DER ECDSA over SHA-256(message). `reason` is the Face ID prompt.
     func sign(_ message: Data, reason: String) throws -> Data
+    /// True when `error` from sign means this key can never sign again (not a cancel or a face that didn't match).
+    func isDead(_ error: Error) -> Bool
+}
+
+extension ApprovalSigner {
+    func isDead(_ error: Error) -> Bool { approvalKeyIsDead(error, biometryChanged: false) }
+}
+
+/// A Face ID key (.biometryCurrentSet) dies when the enrolled faces change: it still loads, but every signature
+/// fails at once, with no Face ID prompt. Cancels and a face that didn't match are not that.
+func approvalKeyIsDead(_ error: Error, biometryChanged: Bool) -> Bool {
+    var code = (error as NSError).code
+    var domain = (error as NSError).domain
+    if case let CryptoKitError.underlyingCoreCryptoError(error: c) = error {
+        code = Int(c)
+        domain = NSOSStatusErrorDomain
+    }
+    let cancels: [(String, Int)] = [
+        (LAError.errorDomain, LAError.Code.userCancel.rawValue), (LAError.errorDomain, LAError.Code.appCancel.rawValue),
+        (LAError.errorDomain, LAError.Code.systemCancel.rawValue), (LAError.errorDomain, LAError.Code.userFallback.rawValue),
+        (NSOSStatusErrorDomain, Int(errSecUserCanceled)), ("CryptoTokenKit", -4),  // TKError.canceledByUser
+    ]
+    if cancels.contains(where: { $0.0 == domain && $0.1 == code }) { return false }
+    if biometryChanged { return true }
+    let dead: [(String, Int)] = [
+        (NSOSStatusErrorDomain, Int(errSecItemNotFound)),  // not errSecAuthFailed: a face that didn't match
+        ("CryptoTokenKit", -3), ("CryptoTokenKit", -6),  // TKError.corruptedData, .objectNotFound
+    ]
+    return dead.contains(where: { $0.0 == domain && $0.1 == code })
 }
 
 extension ApprovalSigner {
@@ -41,15 +70,45 @@ struct EnclaveSigner: ApprovalSigner {
     /// nil when there is no Secure Enclave or no Face ID / Touch ID set up.
     static func load() -> EnclaveSigner? {
         guard SecureEnclave.isAvailable else { return nil }
+        if let then = UserDefaults.standard.data(forKey: stateKey), let now = biometryState(), now != then {
+            return renew()  // else pairing again would hand the computer the dead key
+        }
         if let blob = keychainRead(), let k = try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob) {
             return EnclaveSigner(handle: blob, publicKeyX963: k.publicKey.x963Representation)
         }
+        return create()
+    }
+
+    /// The old key is dead (Face ID changed): delete it and make a new one. The computer still holds the old public
+    /// key and refuses a different one (409 / TOFU), so only pairing again teaches it this one.
+    static func renew() -> EnclaveSigner? {
+        guard SecureEnclave.isAvailable else { return nil }
+        SecItemDelete(query() as CFDictionary)
+        return create()
+    }
+
+    private static func create() -> EnclaveSigner? {
         var err: Unmanaged<CFError>?
         guard let ac = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
                                                        [.privateKeyUsage, .biometryCurrentSet], &err),
               let k = try? SecureEnclave.P256.Signing.PrivateKey(accessControl: ac) else { return nil }
         keychainWrite(k.dataRepresentation)
+        UserDefaults.standard.set(biometryState(), forKey: stateKey)
         return EnclaveSigner(handle: k.dataRepresentation, publicKeyX963: k.publicKey.x963Representation)
+    }
+
+    /// Which faces are enrolled (an opaque hash, not secret). A key made before this was stored has none.
+    private static let stateKey = "approval-key-v1-biometry"
+    private static func biometryState() -> Data? {
+        let ctx = LAContext()
+        _ = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return ctx.evaluatedPolicyDomainState
+    }
+
+    func isDead(_ error: Error) -> Bool {
+        let then = UserDefaults.standard.data(forKey: Self.stateKey)
+        let changed = then != nil && Self.biometryState().map { $0 != then } == true
+        return approvalKeyIsDead(error, biometryChanged: changed)
     }
 
     func sign(_ message: Data, reason: String) throws -> Data {
@@ -153,19 +212,27 @@ enum ApprovalMessage {
 
 @MainActor
 final class ApprovalCenter: ObservableObject {
-    static let shared = ApprovalCenter(signer: EnclaveSigner.load())
+    static let shared = ApprovalCenter(signer: EnclaveSigner.load(), renew: { EnclaveSigner.renew() })
     static let topic = "approval"
 
     @Published private(set) var cards: [ApprovalCard] = []
     @Published private(set) var keyProblem: String?
-    let signer: ApprovalSigner?
+    /// Yes on "Do you mean this?": the payment card usually follows in seconds. Until then the sheet stays up saying
+    /// so, and the payment card shows in it the moment it lands. He still reads it and taps Approve himself.
+    @Published private(set) var awaitingPayment = false
+    static let paymentWait: Duration = .seconds(30)
+    private var waitTask: Task<Void, Never>?
+    @Published private(set) var signer: ApprovalSigner?
+    /// Makes a new key when the old one is dead (Face ID changed).
+    private let renew: () -> ApprovalSigner?
     /// Set by VoiceSession: publish on topic `approval` to the relay.
     var send: (Data) async -> Void = { _ in }
     /// Set by VoiceSession: POST /key to the computer's safety helper; the HTTP status, or nil if it didn't answer.
     var postKey: (ApprovalSigner) async -> Int? = { _ in nil }
 
-    init(signer: ApprovalSigner?) {
+    init(signer: ApprovalSigner?, renew: @escaping () -> ApprovalSigner? = { nil }) {
         self.signer = signer
+        self.renew = renew
         keyProblem = signer == nil ? "Face ID isn't set up on this phone, so it can only refuse." : nil
     }
 
@@ -173,9 +240,13 @@ final class ApprovalCenter: ObservableObject {
     /// the data message stays for computers without the helper (a helper ignores the relay's copy).
     func connected() async {
         guard let signer else { return }
-        if readKeyStatus(await postKey(signer)) == .conflict {
+        switch readKeyStatus(await postKey(signer)) {
+        case .conflict:
             keyProblem = "This computer already has a different key for this phone. Pair again."
             AppLog.record("approval key refused: conflict")
+        case .ok:
+            keyProblem = nil  // paired again after a key change: the computer has this key now
+        default: break
         }
         await send(ApprovalMessage.key(signer))
     }
@@ -184,6 +255,7 @@ final class ApprovalCenter: ObservableObject {
         if let card = ApprovalCard(message: data) {
             guard !cards.contains(where: { $0.id == card.id }) else { return }  // resent on rejoin
             cards.append(card)
+            if card.action.hasPrefix("payment") { stopWaiting() }
             AppLog.record("approval asked: \(card.action)")
             if UIApplication.shared.applicationState != .active { notify(card) }
             return
@@ -206,6 +278,9 @@ final class ApprovalCenter: ObservableObject {
         if !card.needsFaceID {
             await send(ApprovalMessage.tap(card.id))
             AppLog.record("approval tapped yes: \(card.action)")
+            if card.action == "confirm_item", !cards.contains(where: { $0.action.hasPrefix("payment") }) {
+                startWaiting()  // a payment already queued behind it shows next anyway
+            }
             close(card.id)
             return nil
         }
@@ -219,11 +294,34 @@ final class ApprovalCenter: ObservableObject {
             close(card.id)
             return nil
         } catch {
-            return "Face ID didn't confirm it, so nothing was approved."
+            AppLog.record("approval sign failed: \(card.action): \(error)")
+            guard signer.isDead(error) else { return "Face ID didn't confirm it, so nothing was approved." }
+            self.signer = renew()
+            AppLog.record("approval key dead (Face ID changed): \(self.signer == nil ? "no new key" : "new key made")")
+            keyProblem = "Face ID changed on this phone, so its approval key stopped working and nothing was approved. "
+                + "Pair again at the computer (\"\(appSlug) admin pair\") so it learns the new key."
+            return keyProblem
+        }
+    }
+
+    func stopWaiting() {
+        waitTask?.cancel()
+        waitTask = nil
+        awaitingPayment = false
+    }
+
+    private func startWaiting() {
+        stopWaiting()
+        awaitingPayment = true
+        waitTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.paymentWait)
+            guard !Task.isCancelled else { return }
+            self?.stopWaiting()
         }
     }
 
     func deny(_ card: ApprovalCard) async {
+        if card.action == "confirm_item" { stopWaiting() }
         await send(ApprovalMessage.deny(card.id))
         AppLog.record("approval denied: \(card.action)")
         close(card.id)

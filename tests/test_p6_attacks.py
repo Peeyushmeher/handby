@@ -94,6 +94,9 @@ def test_s1_a_migrated_bearer_cannot_resume_or_register_a_key(env):
     me = Phone()
     with pytest.raises(HelperError):
         c.dispatch("phone_key", {"secret": leaked, "key_id": me.key_id, "pub": me.pub}, "web")
+    with pytest.raises(HelperError) as e:  # nor remove the phone (and its Stop button) on its own
+        c.dispatch("phone_forget", {"secret": leaked}, "web")
+    assert e.value.code == "denied" and own(c, "status")["devices"]
     assert c.dispatch("phone_stop", {"secret": leaked}, "web")["stopped"]  # Stop only makes things safer
     assert c.dispatch("phone_token", {"secret": leaked}, "web")["participantToken"]  # the old app keeps working
 

@@ -7,6 +7,8 @@ import Security
 /// (Task 0 step 5), so LAN signalling is plain ws with 10-min tokens.
 final class PinnedTrust: NSObject, URLSessionDelegate {
     private let certSHA256: String
+    /// Set when this session refused the server's certificate (the request then fails as a plain -999 cancel).
+    private(set) var rejected = false
 
     init(certSHA256: String) { self.certSHA256 = certSHA256 }
 
@@ -24,8 +26,14 @@ final class PinnedTrust: NSObject, URLSessionDelegate {
         if accepts(trust) {
             completionHandler(.useCredential, URLCredential(trust: trust))
         } else {
+            rejected = true
             completionHandler(.cancelAuthenticationChallenge, nil)
         }
+    }
+
+    /// The error to report: a pin rejection instead of the bare cancel it shows up as; anything else unchanged.
+    static func explain(_ error: Error, _ http: URLSession) -> Error {
+        (http.delegate as? PinnedTrust)?.rejected == true ? PairingError.pinRejected : error
     }
 
     /// Pinned session for LAN, the shared one for Tailscale (publicly trusted cert).

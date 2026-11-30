@@ -6,6 +6,7 @@ the relay never sees a phone's bearer secret. Stdlib only. Never logs bodies or 
   POST /key    Bearer {key_id, pub}               -> {ok}
   POST /stop   Bearer                             -> {stopped: true}
   POST /resume Bearer                             -> {stopped: false}
+  POST /forget Bearer                             -> {removed: true}  (this phone only; body ignored)
   POST /card_nonce Bearer                         -> {nonce, expires_at}       (O-0187, off by default)
   POST /card   Bearer {nonce, number, exp, name, cvc} -> {last4, exp, until}  (one use, helper memory only)
 """
@@ -33,6 +34,7 @@ ROUTES = {"/pair": ("phone_pair", False, ("code", "device_name", "key_id", "pub"
           "/key": ("phone_key", True, ("key_id", "pub")),
           "/stop": ("phone_stop", True, ()),
           "/resume": ("phone_resume", True, ()),
+          "/forget": ("phone_forget", True, ()),
           "/card_nonce": ("phone_card_nonce", True, ()),  # O-0187
           "/card": ("phone_card", True, ("nonce", "number", "exp", "name", "cvc"))}
 

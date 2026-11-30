@@ -527,6 +527,13 @@ class HelperStub:
         self._phone(secret)
         return self.m_stop("phone")
 
+    def m_phone_forget(self, secret: str):
+        dev = self._phone(secret)
+        if self.devices[dev].get("migrated"):  # review S1
+            raise HelperError("denied", "pair this phone again")
+        self._do_revoke(dev, "removed on the phone")
+        return {"removed": True}
+
     def m_phone_resume(self, secret: str):
         if self.devices[self._phone(secret)].get("migrated"):  # review S1
             raise HelperError("forbidden", "pair this phone again")

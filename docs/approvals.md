@@ -106,8 +106,9 @@ What it does **not** block:
 - Changes made while the relay is down (for example a Stop from the phone) are not read out when it starts
   again; the relay shows the current state (it starts stopped if the helper says so).
 
-**Removing or replacing a phone** (review M1/M2). A phone with Face ID is removed only after it says yes on the
-phone. There is no "removed after 24 hours with no answer" any more: that let the agent remove the phone alone.
+**Removing or replacing a phone** (review M1/M2). Removal asked from the computer needs the phone's Face ID yes
+on the phone. The phone can remove itself (Settings › Computers › Edit) with no Face ID: it tells the computer,
+which drops only that phone (a phone paired before the safety helper must pair again first). There is no "removed after 24 hours with no answer" any more: that let the agent remove the phone alone.
 A lost phone, or a phone with no Face ID key, is removed at the computer: `handby admin revoke <id>` (admin
 prompt). Once a phone has ever been paired, a new pairing needs the paired phone's Face ID, or
 `handby admin pair` at the computer. Only the very first pairing on a new install is open.

@@ -395,6 +395,9 @@ class Core:
             self.audit.write("device_revoked", device=dev, why=why)
             self._event("device_revoked", device_id=dev, why=why)
             self._kick(f"phone-{dev}")
+        for a in self.st["approvals"].values():  # a removed phone's unused yes can't be spent after it's gone
+            if a.get("verified") and not a.get("used") and str(a.get("by", "")).startswith(f"phone:{dev}:"):
+                a["used"] = True
 
     def _proven(self, approval_id: str | None, action: str, params: dict | None = None) -> dict:
         """approved(action): signature-verified, tier >= 2, unused, < PROOF_MAX_AGE_S old, matching params. Used up."""
@@ -1091,6 +1094,18 @@ class Core:
     def m_phone_stop(self, secret: str):
         self._phone(secret)
         return self.m_stop("phone")
+
+    def m_phone_forget(self, secret: str):
+        """The phone removes itself (Settings > Computers). No device_id: only the caller's own device can go.
+        review S1: a secret the old relay saw can't remove the phone (and its Stop button). 403, not 401: the app
+        reads 401 as "already gone" and wouldn't tell the user the computer still lists it."""
+        dev = self._phone(secret)
+        if self.st["devices"][dev].get("migrated"):
+            raise HelperError("denied", f"pair this phone again (`{api.APP_SLUG} admin pair`) to remove it from here")
+        self._do_revoke(dev, "removed on the phone")
+        self.once_cards.clear()  # one phone per computer: its typed cards go with it
+        self.card_nonces.clear()
+        return {"removed": True}
 
     def m_phone_resume(self, secret: str):
         self._granting_phone(secret)

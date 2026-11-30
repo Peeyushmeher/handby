@@ -29,7 +29,7 @@ print("ready", flush=True)
 serve(host.listener(), core)
 """
 ROUTES = {"phone_pair": "/pair", "phone_token": "/token", "phone_key": "/key", "phone_stop": "/stop",
-          "phone_resume": "/resume"}
+          "phone_resume": "/resume", "phone_forget": "/forget"}
 
 
 def _free_port() -> int:

@@ -172,6 +172,7 @@ METHODS: dict[str, tuple[tuple[str, ...], dict[str, tuple[Any, bool]]]] = {
     "phone_key": (_W, {"secret": (S, True), "key_id": (S, True), "pub": (S, True)}),  # POST /key -> {ok: true}
     "phone_stop": (_W, {"secret": (S, True)}),        # POST /stop -> {stopped: true}
     "phone_resume": (_W, {"secret": (S, True)}),      # POST /resume -> {stopped: false}
+    "phone_forget": (_W, {"secret": (S, True)}),      # POST /forget -> {removed: true} (the caller only)
     # O-0187: POST /card_nonce -> {nonce, expires_at}; POST /card {nonce, number, exp, name, cvc} -> {last4, exp,
     # until}. Off / not a Mac / not pinned: not_found. One-time, helper memory only.
     "phone_card_nonce": (_W, {"secret": (S, True)}),

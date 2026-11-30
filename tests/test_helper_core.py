@@ -27,7 +27,7 @@ def test_check_args_roles_and_types():
     assert code_of(api.check_args, "hello", {"api": 1, "x": 1}, "owner") == "bad_request"
     assert code_of(api.check_args, "admin_wipe", {}, "owner") == "forbidden"
     api.check_args("status", {}, "admin")  # admin may call owner methods
-    for m in ("phone_pair", "phone_token", "phone_key", "phone_stop", "phone_resume"):
+    for m in ("phone_pair", "phone_token", "phone_key", "phone_stop", "phone_resume", "phone_forget"):
         assert code_of(api.check_args, m, {}, "owner") == "forbidden"  # never a socket peer
         assert code_of(api.check_args, m, {}, "admin") == "forbidden"
 

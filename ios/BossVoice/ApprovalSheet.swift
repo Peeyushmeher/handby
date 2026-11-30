@@ -21,7 +21,9 @@ struct ApprovalSheet: View {
                         .accessibilityLabel("\(left) seconds left")
                 }
             }
-            if !card.summary.isEmpty { Text(card.summary).font(Pebble.body(19, .title3)) }
+            if !card.summary.isEmpty {  // a payment: amount, merchant and card in the big line, read before Face ID
+                Text(card.summary).font(card.action.hasPrefix("payment") ? Pebble.display(24, .title2) : Pebble.body(19, .title3))
+            }
             if !card.params.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(card.params, id: \.0) { p in
@@ -62,5 +64,25 @@ struct ApprovalSheet: View {
         .background(Pebble.bg.ignoresSafeArea())
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled()  // answer it: approve or refuse
+    }
+}
+
+/// After Yes on the item: the same sheet stays up until the payment card arrives (or the wait runs out).
+struct WaitingForPaymentSheet: View {
+    @ObservedObject var center: ApprovalCenter
+
+    var body: some View {
+        VStack(spacing: 16) {
+            ProgressView()
+            Text("Waiting for the payment…").font(Pebble.body(19, .title3))
+            Text("It will show here as soon as it arrives.").font(Pebble.body(14, .callout)).foregroundStyle(Pebble.soft)
+            Button("Close") { center.stopWaiting() }.buttonStyle(.bordered)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(Pebble.ink)
+        .background(Pebble.bg.ignoresSafeArea())
+        .presentationDetents([.medium])
+        .interactiveDismissDisabled()
     }
 }

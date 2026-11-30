@@ -23,8 +23,16 @@ struct RootView: View {
         Group {
             if session.pairing == nil { PairView(session: session) } else { ContentView(session: session) }
         }
-        // O-0139: the computer is asking (payment, risky action, computer control). Oldest first.
-        .sheet(item: Binding(get: { approvals.cards.first }, set: { _ in })) { ApprovalSheet(center: approvals, card: $0) }
+        // The computer is asking (payment, risky action, computer control). Oldest first. One sheet stays up while
+        // any card waits and swaps to the next one: sheet(item:) dismissed and re-presented on every answer, and a
+        // card that arrived during that dismissal could be left unshown.
+        .sheet(isPresented: Binding(get: { !approvals.cards.isEmpty || approvals.awaitingPayment }, set: { _ in })) {
+            if let card = approvals.cards.first {
+                ApprovalSheet(center: approvals, card: card).id(card.id)
+            } else {
+                WaitingForPaymentSheet(center: approvals)
+            }
+        }
     }
 }
 
@@ -41,6 +49,7 @@ struct ContentView: View {
     @State private var settings = false
     @State private var inboxOpen = false
     @State private var linkError: String?
+    @State private var pairingAgain = false
     @State private var teaching = false
     @State private var pendingLink: String?
     @State private var taskName = ""
@@ -65,7 +74,7 @@ struct ContentView: View {
             Spacer(minLength: 8)
             handoffNote
             if let error = linkError ?? session.lastError {
-                ErrorNote(text: error, link: session.link).padding(.horizontal, 16).padding(.bottom, 8)
+                ErrorNote(text: error, link: session.link, pairAgain: { pairingAgain = true }).padding(.horizontal, 16).padding(.bottom, 8)
             }
             controls.padding(.bottom, 16)
             compose
@@ -87,6 +96,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $settings) { SettingsView(session: session) }
+        .sheet(isPresented: $pairingAgain) { PairView(session: session) { pairingAgain = false } }
         .sheet(isPresented: $inboxOpen) { inboxList }
         // O-0145: the computer watches its screen while you do the task once, then asks you why.
         .alert("Teach a task", isPresented: $teaching) {
@@ -114,7 +124,7 @@ struct ContentView: View {
             }
             Button("Cancel", role: .cancel) { pendingLink = nil }
         } message: {
-            Text(pendingLink.flatMap(pairLinkConfirmation) ?? "That isn't a pairing link.")
+            Text(pendingLink.flatMap { pairLinkConfirmation($0, book: PairingBook(computers: session.computers)) } ?? "That isn't a pairing link.")
         }
         .onChange(of: pick) { _, item in
             guard let item else { return }
@@ -355,6 +365,7 @@ struct ContentView: View {
 struct ErrorNote: View {
     let text: String
     let link: LinkStatus
+    var pairAgain: (() -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 8) {
@@ -364,6 +375,7 @@ struct ErrorNote: View {
                 .multilineTextAlignment(.leading)
             if link == .localNetworkDenied { SettingsLink() }
             if link == .tailscaleUnreachable { TailscaleLink() }
+            if link == .pinMismatch, let pairAgain { Button("Pair again", action: pairAgain).buttonStyle(.borderedProminent) }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -378,6 +390,7 @@ struct SettingsView: View {
     @State private var adding = false
     @State private var feedback = false
     @State private var cardEntry = false
+    @State private var removing: Pairing?  // never removed without the dialog
 
     var body: some View {
         NavigationStack {
@@ -394,16 +407,20 @@ struct SettingsView: View {
                     ForEach(session.computers, id: \.deviceID) { p in
                         Button { Task { await session.switchTo(p.deviceID) } } label: { computerRow(p) }
                             .foregroundStyle(.primary)
+                            .contextMenu {
+                                Button("Remove", systemImage: "trash", role: .destructive) { removing = p }
+                            }
                     }
-                    .onDelete { offsets in
-                        let ids = offsets.map { session.computers[$0].deviceID }
-                        Task { for id in ids { await session.remove(id) } }
-                    }
+                    .onDelete { offsets in removing = offsets.first.map { session.computers[$0] } }
                     Button { adding = true } label: { Label("Add a computer", systemImage: "plus") }
                 } header: {
-                    Text("Computers")
+                    HStack {
+                        Text("Computers")
+                        Spacer()
+                        if !session.computers.isEmpty { EditButton() }
+                    }
                 } footer: {
-                    Text("Tap one to talk to it. Swipe left to remove it from this phone.")
+                    Text("Tap one to talk to it. Swipe left or tap Edit to remove it.")
                 }
                 Section {
                     ForEach(assistantVoices, id: \.id) { v in
@@ -469,6 +486,14 @@ struct SettingsView: View {
             .sheet(isPresented: $adding) { PairView(session: session) { adding = false } }
             .sheet(isPresented: $feedback) { FeedbackView() }
             .sheet(isPresented: $cardEntry) { CardEntryView(session: session) }
+            .confirmationDialog("Remove \(removing?.pcName ?? "this computer")?",
+                                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                                titleVisibility: .visible, presenting: removing) { p in
+                Button("Remove from this phone", role: .destructive) { Task { await session.remove(p.deviceID) } }
+            } message: { p in
+                Text("This phone will stop talking to \(p.pcName). To use it again, pair at the computer "
+                     + "(\"\(appSlug) admin pair\").")
+            }
         }
     }
 
