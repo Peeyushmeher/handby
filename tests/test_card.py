@@ -16,13 +16,22 @@ from test_desktop import Runner, answer, phone
 TEST_CARD = "4242424242424242"  # a published test number (Luhn-valid)
 
 
-def typer(r, out=""):
-    """Cards' typer: records argv + [the value taken from the stdin script] in r.calls. SEC C2: never on argv."""
+def tail(r, value):
+    """What the last fill typed: its chunks (8 characters per script) joined."""
+    return "".join(x[-1] for x in r.calls[-len(card.chunks(value)):])
+
+
+def typer(r, out=None):
+    """Cards' typer on the Mac: the faked JS_GUARD card call (r.calls gets ["card", site, chunk]); `out` = a fixed
+    answer instead. SEC C2: the value is never on argv."""
     def t(argv, script):
-        assert TEST_CARD not in " ".join(argv) and "12/30" not in argv
-        r.calls.append(argv + [re.search(r'set v to "(.*)"', script).group(1)])
-        r.script = script
-        return out
+        assert TEST_CARD not in " ".join(argv) and "12/30" not in " ".join(argv)
+        if out is not None:
+            r.script = script
+            r.calls.append(["card", json.loads(argv[-1])["site"],
+                            json.loads(re.search(r'var CARD_TEXT = (".*?");\n', script).group(1))])
+            return out
+        return r.card_typer(argv, script)
     return t
 
 
@@ -80,10 +89,10 @@ def test_fill_needs_a_face_id_payment_for_that_card_and_never_returns_the_number
         pid = (await job)["payment_id"]
         out = await c.fill("number", pid)
         assert out == {"ok": True, "field": "number", "card": "4242"} and TEST_CARD not in json.dumps(out)
-        assert r.calls[-1][-1] == TEST_CARD  # typed into the page as an argument, not via the agent
+        assert tail(r, TEST_CARD) == TEST_CARD  # typed into the page by the relay, not via the agent
         assert (await c.fill("number", pid))["ok"] is False  # once per field per payment
-        assert (await c.fill("expiry", pid))["ok"] and r.calls[-1][-1] == "12/30"
-        assert (await c.fill("name", pid))["ok"] and r.calls[-1][-1] == "A Tester"
+        assert (await c.fill("expiry", pid))["ok"] and tail(r, "12/30") == "12/30"
+        assert (await c.fill("name", pid))["ok"] and tail(r, "A Tester") == "A Tester"
         with pytest.raises(ValueError):
             await c.fill("cvv", pid)  # the security code is never stored
         assert TEST_CARD not in (tmp_path / "audit.log").read_text(encoding="utf-8")
@@ -241,11 +250,11 @@ def test_b2_the_site_is_rechecked_in_the_same_script_that_types(tmp_path):
         job = asyncio.create_task(b.pay("5", "CAD", "Shop", "4242", "Pen", site="smallshop.example"))
         await answer(a, sent, k)
         pid = (await job)["payment_id"]
-        c.typer = typer(r, "refused:TextEdit")  # switched just before typing
+        c.typer = typer(r, json.dumps({"offsite": "TextEdit"}))  # switched just before typing
         out = await c.fill("number", pid)
         assert out["ok"] is False and "TextEdit" in out["reason"]
-        script, site, value = r.script, r.calls[-1][-2], r.calls[-1][-1]
-        assert "keystroke" in script and "URL" in script and site == "smallshop.example" and value == TEST_CARD
+        script, site, value = r.script, r.calls[-1][-2], r.calls[-1][-1]  # refused at the first chunk
+        assert "keystroke" in script and "frontURL" in script and site == "smallshop.example" and value == TEST_CARD[:8]
         assert any(e["event"] == "card_fill_refused" for e in a.audit.tail(10))
     asyncio.run(run())
 
@@ -263,6 +272,7 @@ def test_p6_card_fill_releases_one_field_after_a_signed_payment_only(tmp_path):
         b = buy.Buying(tmp_path, a, show)
         front = ["Safari", "https://shop.example.com/checkout"]
         r = Runner()
+        r.url = front[1]
         c = card.Cards(tmp_path, a, b, store=object(), runner=r, platform="darwin", front_url=lambda: tuple(front),
                        typer=typer(r))
         assert c.add(TEST_CARD, "12/30", "Sam Doe") == {"last4": "4242", "exp": "12/30"}
@@ -276,7 +286,7 @@ def test_p6_card_fill_releases_one_field_after_a_signed_payment_only(tmp_path):
         front[:] = ["Safari", "https://shop.example.com/checkout"]
         out = await c.fill("number", pid)
         assert out == {"ok": True, "field": "number", "card": "4242"} and TEST_CARD not in json.dumps(out)
-        assert r.calls[-1][-1] == TEST_CARD  # typed, never returned
+        assert tail(r, TEST_CARD) == TEST_CARD  # typed, never returned
         assert not (await c.fill("number", pid))["ok"]  # each field once (the helper's record)
         sent.clear()
         t = asyncio.create_task(a.request("confirm_item", {}, "x"))
@@ -509,15 +519,6 @@ def test_p6_win_check_release_check_type(tmp_path):
     asyncio.run(run())
 
 
-def test_mac_script_refuses_a_userinfo_host():
-    """PLAN-REVIEW edit 5 (UNTESTED ON MAC): https://shop.example:x@evil.example/ was read as shop.example."""
-    lines = card.TYPE_ON_SITE.splitlines()
-    i = lines.index("set h to text item 3 of u")
-    assert lines[i + 1] == 'if h contains "@" then return "refused:" & a'
-    assert lines.index('tell application "System Events" to keystroke (text k thru e of v)') > i + 1
-    assert not card.on_site("https://smallshop.example:x@evil.example/", "smallshop.example")
-
-
 @pytest.mark.parametrize("url", ["https://shop.example／evil.example/", "https://[shop.example/"])
 def test_unparseable_addresses_refuse_instead_of_raising(url):
     """SEC-REVIEW W1: urlsplit raises ValueError on these (NFKC netloc / bad port / bracket); that must be a refusal."""
@@ -526,12 +527,13 @@ def test_unparseable_addresses_refuse_instead_of_raising(url):
     assert card.win_refusal(snap, "shop.example") == "it is on another site"
 
 
-def test_mac_typing_keeps_the_value_off_argv_and_keeps_the_userinfo_refusal():
-    """SEC-REVIEW W3: the Mac path reuses release's C2 stdin script; the "@" refusal (edit 5) is in that script."""
-    argv, script = card.type_on_site_cmd("shop.example", TEST_CARD)
-    assert TEST_CARD not in " ".join(argv) and argv == ["osascript", "-", "shop.example"]
-    assert f'set v to "{TEST_CARD}"' in script and "item 2 of argv" not in script
-    assert 'if h contains "@" then return "refused:" & a' in script
+def test_mac_typing_keeps_the_value_off_argv():
+    """SEC C2: the chunk is only in the script (stdin); settings go as the argument; control characters are spaces."""
+    argv, script = card.card_cmd("shop.example", TEST_CARD[:8])
+    assert TEST_CARD[:8] not in " ".join(argv) and argv[:4] == ["osascript", "-l", "JavaScript", "-"]
+    assert json.loads(argv[-1])["act"] == "card" and json.loads(argv[-1])["site"] == "shop.example"
+    assert f'var CARD_TEXT = "{TEST_CARD[:8]}";' in script
+    assert 'var CARD_TEXT = "a b";' in card.card_cmd("x.example", "a\rb")[1]
     assert card.Cards.__init__.__defaults__[-1] is card._run_stdin  # the default typer reads the script from stdin
 
 
@@ -561,7 +563,7 @@ def test_mac_prompt_or_no_accessibility_refuses_and_uses_nothing_up(tmp_path, fr
         assert out["ok"] is False and "nothing used up" in out["reason"] and r.calls == [] and reads == []
         r.fronts = [CLEAR]  # the box is gone: the same field still works
         assert (await c.fill("number", pid)) == {"ok": True, "field": "number", "card": "4242"}
-        assert r.calls[-1][-1] == TEST_CARD
+        assert tail(r, TEST_CARD) == TEST_CARD
     asyncio.run(run())
 
 
@@ -585,6 +587,7 @@ def test_p6_mac_prompt_up_refuses_before_the_helper_releases_anything(tmp_path):
             pass
         b = buy.Buying(tmp_path, a, show)
         r = Runner()
+        r.url = "https://shop.example.com/checkout"
         c = card.Cards(tmp_path, a, b, store=object(), runner=r, platform="darwin", typer=typer(r),
                        front_url=lambda: ("Safari", "https://shop.example.com/checkout"))
         c.add(TEST_CARD, "12/30", "Sam Doe")
@@ -664,24 +667,112 @@ def test_h1_win_checks_the_window_and_the_input_desktop_before_every_chunk():
     assert u.calls == []
 
 
-def test_h1_mac_card_script_checks_for_a_prompt_before_every_chunk_in_the_same_script():
-    from relay import desktop
-    lines = [ln.strip() for ln in card.TYPE_ON_SITE.splitlines()]
-    loop = lines.index("repeat while k is less than or equal to (length of v)")
-    check = lines.index("if my promptUp() then", loop)
-    front = lines.index("if b is not a then return \"unsure:\" & b", loop)
-    keys = lines.index('tell application "System Events" to keystroke (text k thru e of v)', loop)
-    assert loop < check < front < keys < lines.index("end repeat", loop)
-    assert "keystroke v" not in card.TYPE_ON_SITE  # never the whole value in one go
-    assert [n.lower() for n in card.PROMPT_PROCS] == desktop.RULES["owners"]
-    argv, script = card.type_on_site_cmd("shop.example", TEST_CARD)
-    assert "on promptUp()" in script and '"UserNotificationCenter"' in script
+def test_mac_card_each_chunk_is_one_checked_call_without_process_lookups(tmp_path):
+    """Each 8-character chunk is ONE JXA call: prompt check, focus in a page field, site, keystroke, exit."""
+    assert "exists process" not in card.JS_GUARD and "promptUp" not in card.JS_GUARD
+
+    async def run():
+        c, a, s, r, pid = await mac_paid(tmp_path)
+        reads_at = []
+        t = c.typer
+        c.typer = lambda argv, script: (reads_at.append(r.reads), t(argv, script))[1]
+        assert (await c.fill("number", pid))["ok"]
+        assert [x[-1] for x in r.calls[-2:]] == ["42424242", "42424242"] and tail(r, TEST_CARD) == TEST_CARD
+        assert reads_at[1] > reads_at[0]  # the window check ran inside the first chunk's call
+    asyncio.run(run())
+
+
+def test_mac_card_leaving_the_site_between_chunks_stops_the_rest(tmp_path):
+    async def run():
+        c, a, s, r, pid = await mac_paid(tmp_path)
+        t = c.typer
+
+        def navigate_after_first(argv, script):
+            out = t(argv, script)
+            r.url = "https://evil.example/"
+            return out
+        c.typer = navigate_after_first
+        out = await c.fill("number", pid)
+        assert out["ok"] is False and "may not have arrived" in out["reason"]
+        assert [x[-1] for x in r.calls] == ["42424242"]
+    asyncio.run(run())
+
+
+def test_mac_card_prompt_between_chunks_stops_the_rest(tmp_path):
+    async def run():
+        c, a, s, r, pid = await mac_paid(tmp_path)
+        r.fronts = [CLEAR, CLEAR, TCC]  # before release, before chunk 1, before chunk 2: a box
+        out = await c.fill("number", pid)
+        assert out["ok"] is False and "may not have arrived" in out["reason"]
+        assert [x[-1] for x in r.calls] == ["42424242"]  # the second half was never typed
+    asyncio.run(run())
 
 
 def test_mac_card_script_unsure_after_a_chunk_is_reported_not_as_typed(tmp_path):
     async def run():
         c, a, s, r, pid = await mac_paid(tmp_path)
-        c.typer = lambda argv, script: "unsure:a security prompt came up"
+        answers = [{"ok": True}, {"refused": {"owner": "SecurityAgent", "id": 1}}]  # a box at the second chunk
+        c.typer = lambda argv, script: json.dumps(answers.pop(0))
         out = await c.fill("number", pid)
         assert out["ok"] is False and "may not have arrived" in out["reason"] and TEST_CARD not in json.dumps(out)
+    asyncio.run(run())
+
+
+# ---------- security review: the card never goes into the address bar (Cmd+L before the fill or between chunks) ----
+
+from test_desktop import ADDRESS_BAR, PAGE_FIELD  # noqa: E402
+
+
+@pytest.mark.parametrize("chain", [ADDRESS_BAR, ["AXWebArea", "AXScrollArea"], None])
+def test_mac_card_refused_when_the_focus_is_not_a_page_field_and_nothing_is_used_up(tmp_path, chain):
+    async def run():
+        c, a, s, r, pid = await mac_paid(tmp_path)
+        r.fchain = chain
+        out = await c.fill("number", pid)
+        assert out["ok"] is False and "address bar" in out["reason"] and "nothing used up" in out["reason"]
+        assert r.calls == []
+        r.fchain = list(PAGE_FIELD)  # clicked back into the card field: the same field still works
+        assert (await c.fill("number", pid))["ok"] and tail(r, TEST_CARD) == TEST_CARD
+    asyncio.run(run())
+
+
+def test_mac_card_address_bar_between_chunks_stops_the_rest(tmp_path):
+    async def run():
+        c, a, s, r, pid = await mac_paid(tmp_path)
+        t = c.typer
+
+        def cmd_l_after_first(argv, script):
+            out = t(argv, script)
+            r.fchain = list(ADDRESS_BAR)  # the agent presses Cmd+L after the first 8 digits
+            return out
+        c.typer = cmd_l_after_first
+        out = await c.fill("number", pid)
+        assert out["ok"] is False and "may not have arrived" in out["reason"] and "used up" in out["reason"]
+        assert [x[-1] for x in r.calls] == ["42424242"]  # the second half never reached the address bar
+    asyncio.run(run())
+
+
+def test_win_card_refused_while_chrome_or_edge_address_bar_has_the_focus(tmp_path):
+    """Windows: the browser's own address bar (Chrome omnibox, Edge address bar) is read with UI Automation; while
+    it has the keyboard focus the card is refused before the release, and again right before typing."""
+    async def run():
+        for exe in ("chrome.exe", "msedge.exe"):
+            w = FakeWin({**SHOP, "exe": exe, "focus": True})
+            c, a, s, pid = await win_paid(fresh(tmp_path), w)
+            out = await c.fill("number", pid)
+            assert out["ok"] is False and "address bar" in out["reason"] and w.typed == []
+            w = FakeWin({**SHOP, "exe": exe}, {**SHOP, "exe": exe, "focus": True})  # Ctrl+L after the check
+            c, a, s, pid = await win_paid(fresh(tmp_path), w)
+            out = await c.fill("number", pid)
+            assert out["ok"] is False and w.typed == []
+    asyncio.run(run())
+
+
+def test_focus_refusal_is_audited_as_focus_not_as_a_prompt(tmp_path):
+    async def run():
+        c, a, s, r, pid = await mac_paid(tmp_path)
+        r.fchain = list(ADDRESS_BAR)
+        assert not (await c.fill("number", pid))["ok"]
+        e = [e for e in a.audit.tail(5) if e["event"] == "card_fill_refused"][-1]
+        assert e["front"] == "focus not in a page field"
     asyncio.run(run())

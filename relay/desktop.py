@@ -61,24 +61,48 @@ JS_WIDTH = "ObjC.import('AppKit'); function run(){return String($.NSScreen.mainS
 # JS_RULES is pure JavaScript (tests run it in node against fixtures). Fields of a window: o owner, l layer, n title,
 # id window number, pid owner pid, b bounds [x, y, w, h] in the same points as clicks.
 JS_RULES = r"""function sane(o,R){return o.wins.length>0&&o.wins.some(function(w){return R.must.indexOf(w.o)>=0;});}
-function promptIn(o,R){for(var i=0;i<o.wins.length;i++){var w=o.wins[i],lo=w.o.toLowerCase();
-if(R.owners.indexOf(lo)>=0||(w.l>0&&w.pid!==o.pid&&R.sys_layers.indexOf(w.l)<0&&R.sys_owners.indexOf(lo)<0))
-return {owner:w.o,id:w.id,n:w.n,b:w.b};}
+function inPageField(ch){return Array.isArray(ch)&&ch.length>1&&R_FIELD.indexOf(ch[0])>=0&&
+ch.slice(1).indexOf('AXWebArea')>=0;}
+var R_FIELD=['AXTextField','AXComboBox','AXTextArea'];
+function onSite(u,site){var m=/^https:\/\/([^\/?#]*)/i.exec(String(u||''));
+if(!m||!site||m[1].indexOf('@')>=0)return false;
+var h=m[1].replace(/:\d*$/,'').toLowerCase();return h===site||h.slice(-site.length-1)==='.'+site;}
+function inside(b,x,y){return !!b&&x>=b[0]&&x<b[0]+b[2]&&y>=b[1]&&y<b[1]+b[3];}
+function overlap(a,b){var w=Math.min(a[0]+a[2],b[0]+b[2])-Math.max(a[0],b[0]),
+h=Math.min(a[1]+a[3],b[1]+b[3])-Math.max(a[1],b[1]);return w>0&&h>0?w*h:0;}
+function overlay(w,R){return R.overlays.some(function(a){return a.owner===w.o&&String(w.bid||'')===a.bundle;});}
+function promptIn(o,R,q){q=q||{};for(var i=0;i<o.wins.length;i++){var w=o.wins[i],lo=w.o.toLowerCase();
+if(R.owners.indexOf(lo)>=0)return {owner:w.o,id:w.id,n:w.n,b:w.b};
+if(!(w.l>0&&w.pid!==o.pid&&R.sys_layers.indexOf(w.l)<0&&R.sys_owners.indexOf(lo)<0)||overlay(w,R))continue;
+var hit=R.modal_layers.indexOf(w.l)>=0;
+if(!hit&&(q.act==='click'||q.act==='move')){hit=inside(w.b,q.x,q.y);
+for(var j=0;!hit&&j<o.wins.length;j++){var t=o.wins[j];if(t.l===0&&inside(t.b,q.x,q.y)){
+hit=overlap(w.b,t.b)>0.5*t.b[2]*t.b[3];break;}}}
+else if(!hit)hit=!(o.fpid>0)||o.fpid===w.pid;
+if(hit)return {owner:w.o,id:w.id,n:w.n,b:w.b};}
 var a=o.app.toLowerCase();
 if(R.owners.indexOf(a)>=0||R.front_only.indexOf(a)>=0)return {owner:o.app,id:0,n:'',b:null};
 return null;}
-function inside(b,x,y){return !!b&&x>=b[0]&&x<b[0]+b[2]&&y>=b[1]&&y<b[1]+b[3];}
 """
 # UNTESTED ON MAC: everything below JS_RULES (window list, System Events, CGEvent).
+# Verified on a Mac: System Events keystrokes are LOST if this osascript process lives on for more than ~100 ms
+# after the keystroke. So a posting call checks, posts ONE thing and ends at once: no delay or after-check in it.
+# The after-check (and the readback of the focused field) is a separate short read call.
 JS_GUARD = JS_RULES + r"""ObjC.import('AppKit');ObjC.import('CoreGraphics');ObjC.import('ApplicationServices');
 function look(){var o={app:'',bundle:'',pid:0,wins:[]},f=$.NSWorkspace.sharedWorkspace.frontmostApplication;
 if(!f.isNil()){o.app=ObjC.unwrap(f.localizedName)||'';o.bundle=ObjC.unwrap(f.bundleIdentifier)||'';
 o.pid=f.processIdentifier;}
 var l=ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17,0)));
 if(!Array.isArray(l))throw new Error('no window list');
-l.forEach(function(w){var b=w.kCGWindowBounds||{};o.wins.push({o:String(w.kCGWindowOwnerName||''),
-l:w.kCGWindowLayer||0,n:String(w.kCGWindowName||''),id:w.kCGWindowNumber||0,pid:w.kCGWindowOwnerPID||0,
-b:[b.X||0,b.Y||0,b.Width||0,b.Height||0]});});
+var bids={};function bid(pid){if(!(pid in bids)){try{var ra=$.NSRunningApplication
+.runningApplicationWithProcessIdentifier(pid);bids[pid]=ra.isNil()?'':ObjC.unwrap(ra.bundleIdentifier)||'';}
+catch(e){bids[pid]='';}}return bids[pid];}
+l.forEach(function(w){var b=w.kCGWindowBounds||{},pid=w.kCGWindowOwnerPID||0;
+o.wins.push({o:String(w.kCGWindowOwnerName||''),l:w.kCGWindowLayer||0,n:String(w.kCGWindowName||''),
+id:w.kCGWindowNumber||0,pid:pid,bid:bid(pid),b:[b.X||0,b.Y||0,b.Width||0,b.Height||0]});});
+try{var r=Ref(),pr=Ref();
+if($.AXUIElementCopyAttributeValue($.AXUIElementCreateSystemWide(),$('AXFocusedApplication'),r)===0
+&&$.AXUIElementGetPid(r[0],pr)===0)o.fpid=pr[0];}catch(e){}
 return o;}
 function axWin(p){try{var ws=Application('System Events').processes.byName(p.owner).windows();
 for(var i=0;i<ws.length;i++){if(p.n&&ws[i].name()===p.n)return ws[i];}return ws[0]||null;}catch(e){return null;}}
@@ -87,16 +111,30 @@ catch(e){return '';}}
 function buttonAt(p,x,y){try{var bs=axWin(p).buttons();for(var i=0;i<bs.length;i++){var q=bs[i].position(),
 z=bs[i].size();if(inside([q[0],q[1],z[0],z[1]],x,y))return String(bs[i].name()||'');}}catch(e){}return '';}
 function J(v){return JSON.stringify(v);}
-function run(a){var c=JSON.parse(a[0]),R=c.rules,o,p;
+function focusChain(app){var ch=[],t0=Date.now();try{var fe=Application('System Events').processes.byName(app)
+.attributes.byName('AXFocusedUIElement').value();for(var i=0;fe&&i<25&&Date.now()-t0<3000;i++){
+ch.push(String(fe.attributes.byName('AXRole').value()||''));fe=fe.attributes.byName('AXParent').value();}}catch(e){}
+return ch;}
+function frontURL(app){try{var a=Application(app);
+return String(/^Safari/.test(app)?a.documents[0].url():a.windows[0].activeTab.url());}catch(e){return '';}}
+function run(a){var c=JSON.parse(a[0]),R=c.rules,o,p,
+q={act:c.act==='read'?(c.x!=null?'click':'type'):c.act,x:+c.x,y:+c.y};
 function check(){o=look();if(!sane(o,R))throw new Error('the window list looks wrong (no '+R.must.join(' / ')+')');
-p=promptIn(o,R);if(p)p.text=boxText(p);return p;}
+p=promptIn(o,R,q);if(p)p.text=boxText(p);return p;}
 try{check();}catch(e){return J({err:String(e)});}
 if(c.act==='read'){if(p&&c.x!=null)p.button=buttonAt(p,+c.x,+c.y);try{o.ax=!!$.AXIsProcessTrusted();}catch(e){}
+if(c.focus)o.fchain=focusChain(o.app);
+if(c.fval){try{var fe=Application('System Events').processes.byName(o.app).attributes.byName('AXFocusedUIElement')
+.value();o.frole=String(fe.attributes.byName('AXRole').value()||'');
+var v=fe.attributes.byName('AXValue').value();if(typeof v==='string')o.fval=v;}catch(e){}}
 return J({front:o,prompt:p});}
+if(c.act==='card'){if(p)return J({refused:p});var fc=focusChain(o.app);
+if(!inPageField(fc))return J({nofield:fc});if(!onSite(frontURL(o.app),c.site))return J({offsite:o.app});
+try{Application('System Events').keystroke(CARD_TEXT);}catch(e){return J({failed:String(e)});}return J({ok:true});}
 var k=c.consent,used=false;
 if(p){used=c.act==='click'&&!!k&&p.owner===k.owner&&p.id===k.id&&p.n===k.n&&p.text===k.text&&
 Math.abs(c.x-k.x)<=4&&Math.abs(c.y-k.y)<=4&&inside(p.b,+c.x,+c.y);if(!used)return J({refused:p});}
-var pid0=o.pid;
+if(c.pid0!=null&&o.pid!==+c.pid0)return J({moved:o.app});
 try{if(c.act==='click'||c.act==='move'){var pt=$.CGPointMake(+c.x,+c.y),r=c.right==='1',
 dn=r?$.kCGEventRightMouseDown:$.kCGEventLeftMouseDown,up=r?$.kCGEventRightMouseUp:$.kCGEventLeftMouseUp,
 bt=r?$.kCGMouseButtonRight:$.kCGMouseButtonLeft;
@@ -105,16 +143,9 @@ if(c.act==='click'){for(var n=1;n<=+c.n;n++){[dn,up].forEach(function(t){var e=$
 $.CGEventSetIntegerValueField(e,$.kCGMouseEventClickState,n);$.CGEventPost($.kCGHIDEventTap,e);});}}}
 else{var se=Application('System Events'),using=(c.ms?c.ms.split(','):[]).map(function(m){return m+' down';});
 if(c.act==='key'){if(c.kc!=='')se.keyCode(+c.kc,{using:using});else se.keystroke(c.ch,{using:using});}
-else{var cs=c.segs;for(var i=0;i<cs.length;i++){
-if(i>0){try{check();}catch(e){return J({unsure:'check',err:String(e),done:i});}
-if(p||o.pid!==pid0)return J({unsure:p?'prompt':'front',prompt:p,app:o.app,done:i});}
-se.keystroke(cs[i]);}}}}
+else if(c.kc)se.keyCode(+c.kc);else se.keystroke(c.text);}}
 catch(e){return J({failed:String(e),consent_used:used});}
-delay(0.3);
-try{check();}catch(e){return J({unsure:'check',err:String(e),consent_used:used});}
-if(c.act==='type'||c.act==='key'){if(p||o.pid!==pid0)return J({unsure:p?'prompt':'front',prompt:p,app:o.app});}
-else if(p&&!(used&&p.id===k.id))return J({ok:true,prompt_after:p,consent_used:used});
-return J({ok:true,consent_used:used});}
+return J({ok:true,consent_used:used,pid:o.pid});}
 """
 # Processes that only show a window to ask for consent, a password or Touch ID, and the settings app that grants
 # permissions (all of it, not just its privacy panes). SEC-REVIEW M2: also ANY window above the normal layer from
@@ -128,11 +159,52 @@ RULES = {"owners": ["usernotificationcenter", "securityagent", "coreservicesuiag
                         "notification center", "notificationcenter", "spotlight", "windowmanager",
                         "textinputmenuagent", "loginwindow"],
          "sys_layers": [20, 24, 25],  # Dock, main menu, status items (every menu bar app has one)
+         # Another app's raised window that is not on the lists above (an overlay: a dictation pill, a call bubble)
+         # counts as a prompt only if it is at the modal-panel level, or, for a click, it is under the point or
+         # covers most of the window under the point, or, for typing, it holds the keyboard focus (AX
+         # AXFocusedApplication; if that can't be read, every such window counts, as before).
+         "modal_layers": [8],  # kCGModalPanelWindowLevel
+         # Known benign overlays, matched by window owner AND the exact bundle id of the owner process (verified on
+         # a Mac: the pill's owner is com.electron.wispr-flow; its helpers have other ids and are not exempt).
+         # Never a process from "owners": that list is checked first and always refuses.
+         "overlays": [{"owner": "Wispr Flow", "bundle": "com.electron.wispr-flow"}],
          "must": ["Window Server", "Dock"]}  # SEC-REVIEW H2: always on screen; missing = the read is broken
+assert not {a["owner"].lower() for a in RULES["overlays"]} & set(RULES["owners"])
 GUARDED = ("click", "move", "type", "key")
 CONSENT_S = 60
 CHUNK = 20  # letters typed between two checks
 LONE = "\r\n\t "  # keys that can answer a box (Return, Tab, space): each sent alone, right after a check
+
+
+# Verified on a Mac: System Events `keystroke "\n"` (and Return / Tab) types nothing; key codes work.
+# O-0221 (real Mac): typing goes only into a focused text element. A read-only document's focus is its window
+# (no value to read back), so the keys went nowhere and the guard said ok. A secure (password) field is a text
+# target that can't be read back.
+TEXT_ROLES = ("AXTextArea", "AXTextField", "AXComboBox", "AXSearchField", "AXWebArea", "AXSecureTextField")
+TYPE_KEY_CODES = {"\r": 36, "\n": 36, "\t": 48}
+
+
+def landed(before: str, after: str, text: str) -> str:
+    """"" = the typed text looks to be in the field (read back with AX), else why not. Tolerant of what fields do
+    to text (auto-capitalising, autocorrect): case-insensitive, most letters and about the typed length, plus every
+    line break. Tab is not checked (it moves the focus to another field)."""
+    from collections import Counter
+    if "\t" in text:
+        return ""
+
+    def letters(v: str) -> Counter:
+        return Counter(ch for ch in v.lower() if ch.isalnum())
+
+    def breaks(v: str) -> int:
+        return v.count("\n") + v.count("\r") - v.count("\r\n")
+    want = letters(text)
+    got = letters(after) - letters(before)
+    if sum((got & want).values()) < 0.8 * sum(want.values()) or len(after) - len(before) < 0.8 * len(text) - 1:
+        return "the text isn't in the field after typing"
+    if breaks(after) - breaks(before) < breaks(text):
+        return ("a Return / line break isn't in the field (in a one-line field Return may have submitted it: take a "
+                "screenshot)")
+    return ""
 
 
 def segments(text: str) -> list[str]:
@@ -140,6 +212,7 @@ def segments(text: str) -> list[str]:
     newline, Tab and space on its own, so a box that comes up mid-run can get letters, never the key that answers
     it."""
     out: list[str] = []
+    text = text.replace("\r\n", "\n")  # CRLF is one line break, not two Returns
     for ch in text:
         if ch in LONE or not out or out[-1][-1:] in LONE or len(out[-1]) >= CHUNK:
             out.append(ch)
@@ -197,6 +270,10 @@ def argv(action: str, args: list[str], shot: str = "") -> list[list[str]]:
     if action == "type":
         if len(args) != 1 or not args[0] or len(args[0]) > MAX_TEXT:
             raise ValueError(f"type TEXT (1..{MAX_TEXT} characters)")
+        if any((ord(c) < 0x20 and c not in "\t\n\r") or ord(c) == 0x7f for c in args[0]):
+            # A control character such as ETX 0x03 (the Mac Enter key code) could press a dialog's default button from
+            # inside a letter run: refused; Return/Tab/newline go through the one-by-one checked path.
+            raise ValueError("type TEXT: no control characters (use key COMBO for special keys)")
         return [_as(AS_TYPE, args[0])]
     if action == "key":
         if len(args) != 1:
@@ -240,6 +317,16 @@ def read_front(runner: Callable[[list[str]], str] = _run, **point) -> dict:
     if not isinstance(d.get("front"), dict):
         raise ValueError("unexpected window list")
     return d
+
+
+PAGE_FIELD_ROLES = ("AXTextField", "AXComboBox", "AXTextArea")
+
+
+def in_page_field(chain) -> bool:
+    """O-0221 (security review): the focused element (its AX role, then its parents' roles) is a text field INSIDE
+    the web page, not the browser's own address bar (a text field in the toolbar, no AXWebArea above it)."""
+    return (isinstance(chain, list) and len(chain) > 1 and chain[0] in PAGE_FIELD_ROLES
+            and "AXWebArea" in chain[1:])
 
 
 def box(p: dict | None) -> dict | None:
@@ -368,11 +455,15 @@ class Desktop:
             return {"ok": False, "reason": f"{action} failed: {e} (macOS may need Screen Recording / "
                                            "Accessibility for Python: System Settings > Privacy & Security)"}
 
+    async def _call(self, act: str, **cfg) -> dict:
+        return await asyncio.to_thread(guard, self.runner, act, **cfg)
+
     async def _guarded(self, action: str, cmd: list[str]) -> dict:
-        """Check + post in one JS_GUARD call (the trailing arguments argv() validated are the inputs)."""
+        """Check + post in one JS_GUARD call that ends right after the post; the after-check is a separate call.
+        (The trailing arguments argv() validated are the inputs.)"""
         spec = {"click": lambda: dict(zip(("x", "y", "n", "right"), cmd[-4:])),
                 "move": lambda: dict(zip(("x", "y"), cmd[-2:])),
-                "type": lambda: {"segs": segments(cmd[-1])},
+                "type": lambda: {"text": cmd[-1]},
                 "key": lambda: dict(zip(("ch", "kc", "ms"), cmd[-3:]))}[action]()
         consent = None
         if action == "click" and self._consent:
@@ -382,7 +473,9 @@ class Desktop:
         if action in ("click", "move"):
             spec["x"], spec["y"] = int(spec["x"]), int(spec["y"])
         try:
-            r = await asyncio.to_thread(guard, self.runner, action, consent=consent, **spec)
+            if action == "type":
+                return await self._type(spec["text"])
+            r = await self._call(action, consent=consent, **spec)
         except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as e:
             return {"ok": False, "reason": f"nothing done: couldn't check for a macOS security prompt ({e}); "
                                            "macOS may need Screen Recording / Accessibility for Python"}
@@ -391,22 +484,76 @@ class Desktop:
         if r.get("consent_used"):
             self.approvals.audit.write("desktop_consent_used", prompt=str(consent.get("owner"))[:60])
         if r.get("failed"):
-            return {"ok": False, "reason": f"{action} failed: {str(r['failed'])[:200]} (macOS may need "
-                                           "Accessibility for Python: System Settings > Privacy & Security)"}
-        if r.get("unsure"):
-            p = box(r.get("prompt"))
-            what = (prompt_words(p) if p else f"{r.get('app') or 'another app'} came to the front"
-                    if r["unsure"] == "front" else "couldn't check what is in front afterwards")
-            self.approvals.audit.write("desktop_unsure", action=action, front=str(r.get("app") or "")[:60])
-            if p:
-                await self._tell_once(p)
-            return {"ok": False, "reason": f"{action}: keys may not have arrived: {what}. Take a screenshot; "
-                                           "don't just type again"}
-        if p := box(r.get("prompt_after")):  # the click made a prompt come up: say so, never answer it
+            return self._failed(action, r["failed"])
+        point = {"x": spec["x"], "y": spec["y"]} if action in ("click", "move") else {}
+        try:
+            a = await self._call("read", **point)
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
+            return await self._unsure(action, "couldn't check what is in front afterwards")
+        p = box(a.get("prompt"))
+        if action == "key":
+            if p or a["front"].get("pid") != r.get("pid"):
+                return await self._unsure(action, None, p, a["front"].get("app"))
+            return {"ok": True}
+        if p and not (r.get("consent_used") and p["id"] == consent.get("id")):  # never answered: say so
             await self._tell_once(p)
-            return {"ok": True, "prompt": p["text"], "note": f"after the click {prompt_words(p)}: Handby won't "
+            return {"ok": True, "prompt": p["text"], "note": f"after the {action} {prompt_words(p)}: Handby won't "
                                                              "answer it"}
         return {"ok": True}
+
+    async def _type(self, text: str) -> dict:
+        """One osascript call per segment (check, then type it, then end), then a separate after-check that also
+        reads the focused field back where macOS allows it: text that didn't land = ok false."""
+        b = await self._call("read", fval=True)  # raises: nothing done
+        if p := box(b.get("prompt")):
+            return await self._refuse("type", p)
+        pid0, v0, role = b["front"].get("pid"), b["front"].get("fval"), b["front"].get("frole")
+        if role not in TEXT_ROLES:
+            self.approvals.audit.write("desktop_refused", action="type", focus=str(role or "")[:40])
+            return {"ok": False, "reason": "type: nothing typed: no text field has the focus ("
+                                           + (f"the focus is on {role}" if role else "couldn't read what has it")
+                                           + "). Click into a text field first; use key for shortcuts"}
+        segs = segments(text)
+        for i, seg in enumerate(segs):
+            try:
+                r = await self._call("type", text=seg, pid0=pid0, **({"kc": TYPE_KEY_CODES[seg]}
+                                                                    if seg in TYPE_KEY_CODES else {}))
+            except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
+                return await self._unsure("type", "the keys may or may not have arrived")
+            if r.get("failed"):
+                return self._failed("type", r["failed"])
+            if r.get("refused") or r.get("moved"):
+                p = box(r.get("refused"))
+                if i == 0 and p:
+                    return await self._refuse("type", p)
+                return await self._unsure("type", None, p, r.get("moved"), typed=i > 0)
+        try:
+            a = await self._call("read", fval=True)
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
+            return await self._unsure("type", "couldn't check what is in front afterwards")
+        p = box(a.get("prompt"))
+        if p or a["front"].get("pid") != pid0:
+            return await self._unsure("type", None, p, a["front"].get("app"))
+        v1 = a["front"].get("fval")
+        if isinstance(v0, str) and isinstance(v1, str):
+            if why := landed(v0, v1, text):
+                return await self._unsure("type", why)
+            return {"ok": True, "checked": "\t" not in text}
+        return {"ok": True, "checked": False}  # a password field or a web text area with no value: not read back
+
+    def _failed(self, action: str, err) -> dict:
+        return {"ok": False, "reason": f"{action} failed: {str(err)[:200]} (macOS may need Accessibility for "
+                                       "Python: System Settings > Privacy & Security)"}
+
+    async def _unsure(self, action: str, what: str | None, p: dict | None = None, app=None, typed=True) -> dict:
+        what = what or (prompt_words(p) if p else f"{app or 'another app'} came to the front")
+        self.approvals.audit.write("desktop_unsure", action=action, front=str(app or "")[:60])
+        if p:
+            await self._tell_once(p)
+        if not typed:
+            return {"ok": False, "reason": f"{action}: nothing typed: {what}"}
+        return {"ok": False, "reason": f"{action}: keys may not have arrived: {what}. Take a screenshot; "
+                                       "don't just type again"}
 
     async def _tell_once(self, p: dict) -> None:
         if self.tell and self._told != p["key"]:

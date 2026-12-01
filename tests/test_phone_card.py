@@ -226,7 +226,7 @@ def test_e2e_relay_types_the_phone_card_only_on_the_site(env):
     import asyncio
     from types import SimpleNamespace
 
-    from relay.card import Cards
+    from relay.card import chunks, Cards
     c, _, phone, dev, secret = env
     send_card(c, secret)
     pid = paid(c, phone, dev)
@@ -238,8 +238,8 @@ def test_e2e_relay_types_the_phone_card_only_on_the_site(env):
 
     def typer(argv, script):  # SEC C2: the value is in the stdin script, never a process argument
         assert not any(v in a for v in (NUM, CVC, "Test Person") for a in argv)
-        typed.append(re.search(r'set v to "(.*)"', script).group(1))
-        return ""
+        typed.append(json.loads(re.search(r'var CARD_TEXT = (".*?");\n', script).group(1)))
+        return json.dumps({"ok": True})
     from test_desktop import Runner  # O-0221: the faked window list (no prompt up)
     cards = Cards(c.data.parent / "home", approvals, buying, platform="darwin", front_url=lambda: tuple(front),
                   typer=typer, runner=Runner())
@@ -248,7 +248,7 @@ def test_e2e_relay_types_the_phone_card_only_on_the_site(env):
     front[1] = "https://shop.example/checkout"
     for f in ("number", "expiry", "name", "cvc"):
         assert asyncio.run(cards.fill(f, pid))["ok"] is True
-    assert typed == [NUM, "12/30", "Test Person", CVC]
+    assert typed == [c for v in (NUM, "12/30", "Test Person", CVC) for c in chunks(v)]  # 8 characters per script
     assert [x for x in cards.list() if x.get("once")] == []
 
 
@@ -293,11 +293,11 @@ def test_c1_a_phone_paired_by_an_agent_made_code_gets_no_card(tmp_path):
 def test_c2_card_values_never_on_argv(env):
     """number, cvc etc. go to osascript on stdin (the script), never as a process argument."""
     from relay import card as cardmod
-    argv, script = cardmod.type_on_site_cmd("shop.example", NUM)
-    assert NUM not in " ".join(argv) and "shop.example" in argv and NUM in script
-    assert "keystroke" in script and "https://" in script
-    argv, script = cardmod.type_on_site_cmd("shop.example", 'A "B" \\ C\nD')
-    assert r'set v to "A \"B\" \\ C D"' in script  # quoted as an AppleScript string, no line break
+    argv, script = cardmod.card_cmd("shop.example", NUM[:8])
+    assert NUM[:8] not in " ".join(argv) and '"site": "shop.example"' in argv[-1] and NUM[:8] in script
+    assert "keystroke" in script and "https" in script
+    argv, script = cardmod.card_cmd("shop.example", 'A "B" \\ C\nD')
+    assert r'var CARD_TEXT = "A \"B\" \\ C D";' in script  # a JSON string in the script, no line break
 
 
 def test_c3_resending_the_same_card_keeps_its_payment(env):

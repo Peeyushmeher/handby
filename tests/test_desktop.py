@@ -17,14 +17,37 @@ CLEAR = {"app": "Safari", "bundle": "com.apple.Safari", "pid": 100, "ax": True, 
                   {"o": "Dock", "l": 20, "n": "", "id": 2, "pid": 9}]}
 
 
-def emu_prompt(o):
-    """Python copy of JS_RULES promptIn (test_js_rules_match_the_python_copy runs the real JS on the same cases)."""
-    R = dk.RULES
+def emu_prompt(o, q=None):
+    """Python copy of JS_RULES promptIn (test_js_rules_match_the_python_copy runs the real JS on the same cases).
+    q: {act, x, y}, what is about to happen."""
+    R, q = dk.RULES, q or {}
+
+    def overlap(a, b):
+        w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+        h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+        return w * h if w > 0 and h > 0 else 0
+
+    def overlay(w):
+        return any(a["owner"] == w["o"] and str(w.get("bid") or "") == a["bundle"] for a in R["overlays"])
     for w in o["wins"]:
         lo = w["o"].lower()
-        if lo in R["owners"] or (w["l"] > 0 and w["pid"] != o["pid"] and w["l"] not in R["sys_layers"]
-                                 and lo not in R["sys_owners"]):
-            return {"owner": w["o"], "id": w["id"], "n": w.get("n", ""), "b": w.get("b")}
+        hit = {"owner": w["o"], "id": w["id"], "n": w.get("n", ""), "b": w.get("b")}
+        if lo in R["owners"]:
+            return hit
+        if not (w["l"] > 0 and w["pid"] != o["pid"] and w["l"] not in R["sys_layers"]
+                and lo not in R["sys_owners"]) or overlay(w):
+            continue
+        if w["l"] in R["modal_layers"]:
+            return hit
+        if q.get("act") in ("click", "move"):
+            x, y = q["x"], q["y"]
+            if inside(w.get("b"), x, y):
+                return hit
+            t = next((t for t in o["wins"] if t["l"] == 0 and inside(t.get("b"), x, y)), None)
+            if t and w.get("b") and overlap(w["b"], t["b"]) > 0.5 * t["b"][2] * t["b"][3]:
+                return hit
+        elif not (o.get("fpid") or 0) > 0 or o.get("fpid") == w["pid"]:
+            return hit
     if o["app"].lower() in R["owners"] + R["front_only"]:
         return {"owner": o["app"], "id": 0, "n": "", "b": None}
     return None
@@ -38,13 +61,32 @@ def inside(b, x, y):
     return bool(b) and b[0] <= x < b[0] + b[2] and b[1] <= y < b[1] + b[3]
 
 
+PAGE_FIELD = ["AXTextField", "AXGroup", "AXWebArea", "AXScrollArea", "AXGroup", "AXWindow", "AXApplication"]
+ADDRESS_BAR = ["AXTextField", "AXGroup", "AXToolbar", "AXWindow", "AXApplication"]
+
+
 class Runner:
-    """Fakes osascript & co. O-0221: JS_GUARD (check + post in one call) is emulated in Python. Each window read
-    takes the next of self.fronts (the last one repeats). Posted input goes to self.calls as ["guard", act, ...];
-    self.guards counts JS_GUARD calls."""
+    """Fakes osascript & co. O-0221: JS_GUARD is emulated in Python: a posting call checks, posts ONE thing and
+    ends; "read" is the separate after-check. Each window read takes the next of self.fronts (the last one
+    repeats). Posted input goes to self.calls as ["guard", act, ...]; self.guards counts JS_GUARD calls."""
 
     def __init__(self):
         self.calls, self.fronts, self.reads, self.guards = [], [CLEAR], 0, 0
+        # The focused text field as AX reads it back (None = unreadable). lose = the real-Mac bug: System Events
+        # keys dropped (an osascript that lived on after the keystroke).
+        self.field, self.lose = None, False
+        self.shape = lambda v: v  # what the field does to text (e.g. auto-capitalise)
+        self.role = "AXTextField"  # the focused element's AX role (None = unreadable)
+        self.fchain = list(PAGE_FIELD)  # the focused element's role, then its parents' (None = unreadable)
+        self.url = "https://checkout.smallshop.example/pay"  # the front browser page (card act)
+
+    def card_typer(self, argv, script):
+        """Cards' typer on the Mac: the JS_GUARD card call, the chunk taken from the stdin script."""
+        import re as _re
+        c = json.loads(argv[-1])
+        c["text"] = json.loads(_re.search(r'var CARD_TEXT = (".*?");\n', script).group(1))
+        self.script = script
+        return json.dumps(self.guard(c))
 
     def __call__(self, argv):
         if argv[:2] == ["osascript", "-l"] and argv[4] == dk.JS_GUARD:
@@ -53,26 +95,53 @@ class Runner:
         self.calls.append(argv)
         return "1440\n" if argv[:2] == ["osascript", "-l"] and "frame" in argv[-1] else ""
 
-    def look(self):
+    def look(self, q=None):
         self.reads += 1
         f = self.fronts.pop(0) if len(self.fronts) > 1 else self.fronts[0]
         if isinstance(f, Exception):
             raise f
         if not (isinstance(f, dict) and emu_sane(f)):
             raise ValueError("the window list looks wrong")
-        p = emu_prompt(f)
+        p = emu_prompt(f, q)
         if p:
             p["text"] = f.get("text", "")
         return json.loads(json.dumps(f)), p
 
     def guard(self, c):
+        q = {"act": ("click" if c.get("x") is not None else "type") if c["act"] == "read" else c["act"],
+             "x": c.get("x"), "y": c.get("y")}
+        look = self.look
+        self.look = lambda: look(q)
+        try:
+            return self._guard(c)
+        finally:
+            self.look = look
+
+    def _guard(self, c):
         try:
             o, p = self.look()
         except Exception as e:
             return {"err": str(e)}
+        if c["act"] == "card":  # JS_GUARD's card act: prompt, focus, site, then the chunk; ends right after
+            if p:
+                return {"refused": p}
+            if not dk.in_page_field(self.fchain):
+                return {"nofield": self.fchain}
+            from relay.card import on_site
+            if not on_site(self.url, c["site"]):
+                return {"offsite": o["app"]}
+            self.calls.append(["card", c["site"], c["text"]])
+            return {"ok": True}
         if c["act"] == "read":
             if p and c.get("x") is not None:
                 p["button"] = o.get("button", "")
+            if c.get("focus") and self.fchain is not None:
+                o["fchain"] = list(self.fchain)
+            if c.get("fval"):
+                if self.role:
+                    o["frole"] = self.role
+                if self.field is not None and self.role != "AXSecureTextField":
+                    o["fval"] = self.field
             return {"front": o, "prompt": p}
         k, used = c.get("consent"), False
         if p:
@@ -80,29 +149,17 @@ class Runner:
                     and abs(c["x"] - k["x"]) <= 4 and abs(c["y"] - k["y"]) <= 4 and inside(p["b"], c["x"], c["y"]))
             if not used:
                 return {"refused": p}
-        pid0 = o["pid"]
+        if c.get("pid0") is not None and o["pid"] != c["pid0"]:
+            return {"moved": o["app"]}
         if c["act"] == "type":
-            for i, seg in enumerate(c["segs"]):
-                if i:
-                    try:
-                        o, p = self.look()
-                    except Exception as e:
-                        return {"unsure": "check", "err": str(e), "done": i}
-                    if p or o["pid"] != pid0:
-                        return {"unsure": "prompt" if p else "front", "prompt": p, "app": o["app"], "done": i}
-                self.calls.append(["guard", "type", seg])
+            self.calls.append(["guard", "type", c["text"]] + ([f"kc={c['kc']}"] if c.get("kc") else []))
+            # the real Mac: keystroke of a Return / newline / Tab types nothing; its key code does
+            lost = self.lose or (not c.get("kc") and c["text"] in "\r\n\t")
+            if self.field is not None and not lost:
+                self.field = self.shape(self.field + ("\n" if c.get("kc") == 36 else c["text"]))
         else:
             self.calls.append(["guard", c["act"]] + [str(c.get(f, "")) for f in ("x", "y", "ch", "kc", "ms")])
-        try:
-            o, p = self.look()
-        except Exception as e:
-            return {"unsure": "check", "err": str(e), "consent_used": used}
-        if c["act"] in ("type", "key"):
-            if p or o["pid"] != pid0:
-                return {"unsure": "prompt" if p else "front", "prompt": p, "app": o["app"]}
-        elif p and not (used and p["id"] == k["id"]):
-            return {"ok": True, "prompt_after": p, "consent_used": used}
-        return {"ok": True, "consent_used": used}
+        return {"ok": True, "consent_used": used, "pid": o["pid"]}
 
 
 def desk(tmp_path, approvals=None):
@@ -312,7 +369,8 @@ def on(tmp_path, fronts=None):
      "wins": [{"o": "System Settings", "l": 0, "id": 5, "pid": 60}] + CLEAR["wins"]},
     {**CLEAR, "app": "loginwindow", "pid": 61},
     {**CLEAR, "wins": [{"o": "SomeInstaller", "l": 8, "n": "Allow?", "id": 6, "pid": 70}] + CLEAR["wins"]},
-    {**CLEAR, "wins": [{"o": "Sneaky", "l": 3, "n": "", "id": 7, "pid": 71}] + CLEAR["wins"]},  # M2: any layer > 0
+    {**CLEAR, "wins": [{"o": "Sneaky", "l": 3, "n": "", "id": 7, "pid": 71, "b": [0, 0, 50, 50]}]  # M2: over the
+     + CLEAR["wins"]},                                                                        # point, focus unknown
 ])
 def test_consent_prompt_up_refuses_click_move_type_key_and_tells_the_phone_once(tmp_path, front):
     async def run():
@@ -335,28 +393,49 @@ def test_the_phone_hears_what_the_box_asks(tmp_path):
     asyncio.run(run())
 
 
-def W(owner, layer, pid=5):
-    return {"o": owner, "l": layer, "n": "", "id": 9, "pid": pid}
+def W(owner, layer, pid=5, b=None, bid=""):
+    return {"o": owner, "l": layer, "n": "", "id": 9, "pid": pid, "b": b, "bid": bid}
 
 
-CASES = [  # (window list, the prompt's owner or None, sane)
-    (CLEAR, None, True),
-    (TCC, "UserNotificationCenter", True),
-    ({**CLEAR, "wins": [W("Safari", 8, 100)] + CLEAR["wins"]}, None, True),  # the front app's own sheet
-    ({**CLEAR, "wins": [W("loginwindow", 2147483628)] + CLEAR["wins"]}, None, True),
-    ({**CLEAR, "wins": [W("Dropbox", 25)] + CLEAR["wins"]}, None, True),  # a menu bar status item
-    ({**CLEAR, "wins": [W("Sneaky", 3)] + CLEAR["wins"]}, "Sneaky", True),  # M2: another app above normal
-    ({**CLEAR, "wins": [W("SecurityAgent", 0)] + CLEAR["wins"]}, "SecurityAgent", True),
-    ({**CLEAR, "app": "loginwindow", "pid": 5}, "loginwindow", True),
-    ({**CLEAR, "wins": []}, None, False),  # H2: an empty list is a broken read, not "no prompt"
-    ({**CLEAR, "wins": [W("Safari", 0, 100)]}, None, False),  # no Dock / Window Server
+PAGE = {"o": "Safari", "l": 0, "n": "", "id": 1, "pid": 100, "b": [0, 0, 1400, 900]}
+DESK = {**CLEAR, "fpid": 100, "wins": [PAGE] + CLEAR["wins"][1:]}  # Safari in front and holding the keys
+PILL = W("Wispr Flow", 1000, 70, [650, 850, 100, 30])  # a dictation pill: always on top, small, not focused
+TYPE, CLICK_PAGE = {"act": "type"}, {"act": "click", "x": 300, "y": 300}
+CLICK_PILL = {"act": "click", "x": 700, "y": 860}
+
+CASES = [  # (window list, what is about to happen, the prompt's owner or None, sane)
+    (CLEAR, TYPE, None, True),
+    (TCC, TYPE, "UserNotificationCenter", True),
+    ({**CLEAR, "wins": [W("Safari", 8, 100)] + CLEAR["wins"]}, TYPE, None, True),  # the front app's own sheet
+    ({**CLEAR, "wins": [W("loginwindow", 2147483628)] + CLEAR["wins"]}, TYPE, None, True),
+    ({**CLEAR, "wins": [W("Dropbox", 25)] + CLEAR["wins"]}, TYPE, None, True),  # a menu bar status item
+    ({**CLEAR, "wins": [W("Sneaky", 3)] + CLEAR["wins"]}, TYPE, "Sneaky", True),  # focus unknown: strict, as before
+    ({**CLEAR, "wins": [W("SecurityAgent", 0)] + CLEAR["wins"]}, TYPE, "SecurityAgent", True),
+    ({**CLEAR, "app": "loginwindow", "pid": 5}, TYPE, "loginwindow", True),
+    ({**CLEAR, "wins": []}, TYPE, None, False),  # H2: an empty list is a broken read, not "no prompt"
+    ({**CLEAR, "wins": [W("Safari", 0, 100)]}, TYPE, None, False),  # no Dock / Window Server
+    # overlays (real-Mac finding: a dictation pill refused all control)
+    ({**DESK, "wins": [PILL] + DESK["wins"]}, TYPE, None, True),  # not focused: keys go to Safari
+    ({**DESK, "wins": [PILL] + DESK["wins"]}, CLICK_PAGE, None, True),  # click elsewhere
+    ({**DESK, "wins": [PILL] + DESK["wins"]}, CLICK_PILL, "Wispr Flow", True),  # click ON the pill
+    ({**DESK, "fpid": 70, "wins": [PILL] + DESK["wins"]}, TYPE, "Wispr Flow", True),  # it took the keys
+    ({**DESK, "wins": [{**PILL, "bid": "com.electron.wispr-flow"}] + DESK["wins"]}, CLICK_PILL, None, True),  # known
+    ({**DESK, "wins": [{**PILL, "bid": "com.evil.wispr"}] + DESK["wins"]}, CLICK_PILL, "Wispr Flow", True),  # name only
+    ({**DESK, "wins": [{**PILL, "bid": "com.electron.wispr-flow.helper"}] + DESK["wins"]}, CLICK_PILL, "Wispr Flow",
+     True),  # a helper's id: exact owner id only
+    ({**DESK, "wins": [W("Unknown", 8, 71, [1200, 0, 50, 50])] + DESK["wins"]}, TYPE, "Unknown", True),  # modal level
+    ({**DESK, "wins": [W("Unknown", 8, 71, [1200, 0, 50, 50])] + DESK["wins"]}, CLICK_PAGE, "Unknown", True),
+    ({**DESK, "wins": [W("Cover", 3, 71, [0, 0, 1300, 900])] + DESK["wins"]}, {"act": "click", "x": 1350, "y": 10},
+     "Cover", True),  # not under the point, but covers most of the window that is
+    ({**DESK, "wins": [W("SecurityAgent", 1000, 71, [0, 0, 10, 10], "com.electron.wispr-flow")] + DESK["wins"]},
+     CLICK_PAGE, "SecurityAgent", True),  # a security process: refused wherever and whatever its id
 ]
 
 
-@pytest.mark.parametrize("front,owner,ok", CASES)
-def test_which_windows_are_prompts(front, owner, ok):
+@pytest.mark.parametrize("front,q,owner,ok", CASES)
+def test_which_windows_are_prompts(front, q, owner, ok):
     assert emu_sane(front) is ok
-    assert (emu_prompt(front) or {}).get("owner") == owner
+    assert (emu_prompt(front, q) or {}).get("owner") == owner
 
 
 def test_js_rules_match_the_python_copy(tmp_path):
@@ -367,11 +446,41 @@ def test_js_rules_match_the_python_copy(tmp_path):
     if not node:
         pytest.skip("node not installed")
     src = tmp_path / "rules.js"
-    src.write_text(dk.JS_RULES + "\nvar R=" + json.dumps(dk.RULES) + ",C=" + json.dumps([c[0] for c in CASES])
-                   + ";console.log(JSON.stringify(C.map(function(o){var p=promptIn(o,R);"
-                   "return [p&&p.owner,sane(o,R)];})));", encoding="utf-8")
+    src.write_text(dk.JS_RULES + "\nvar R=" + json.dumps(dk.RULES) + ",C=" + json.dumps([c[:2] for c in CASES])
+                   + ";console.log(JSON.stringify(C.map(function(c){var p=promptIn(c[0],R,c[1]);"
+                   "return [p&&p.owner,sane(c[0],R)];})));", encoding="utf-8")
     out = json.loads(subprocess.run([node, str(src)], capture_output=True, text=True, timeout=30).stdout)
-    assert out == [[owner if owner else None, ok] for _, owner, ok in CASES]
+    assert out == [[owner if owner else None, ok] for _, _, owner, ok in CASES]
+
+
+def test_a_dictation_pill_does_not_stop_typing_or_clicks_elsewhere(tmp_path):
+    async def run():
+        d, a, r, sent, told = on(tmp_path, [{**DESK, "wins": [PILL] + DESK["wins"]}])
+        assert (await d.do("type", ["hello"]))["ok"] and (await d.do("key", ["return"]))["ok"]
+        assert (await d.do("click", ["300", "300"]))["ok"] and (await d.do("move", ["10", "10"]))["ok"]
+        assert not (await d.do("click", ["700", "860"]))["ok"]  # but never a click on it
+        assert len(told) == 1  # told once, for the refused click on it
+    asyncio.run(run())
+
+
+def test_an_unknown_modal_box_and_a_consent_box_still_refuse_with_a_pill_up(tmp_path):
+    async def run():
+        modal = {**DESK, "wins": [PILL, W("Unknown", 8, 71, [1200, 0, 50, 50])] + DESK["wins"]}
+        tcc = {**DESK, "text": "x wants access", "wins": [PILL] + TCC["wins"][:1] + DESK["wins"]}
+        for front in (modal, tcc):
+            d, a, r, sent, told = on(fresh(tmp_path), [front])
+            for act, args in (("type", ["hi"]), ("key", ["return"]), ("click", ["300", "300"])):
+                assert not (await d.do(act, args))["ok"], act
+            assert r.calls == []
+    asyncio.run(run())
+
+
+def test_the_overlay_allowlist_never_names_a_security_process(monkeypatch):
+    for o in dk.RULES["overlays"]:
+        assert o["owner"].lower() not in dk.RULES["owners"] and o["bundle"]
+    monkeypatch.setitem(dk.RULES, "overlays", dk.RULES["overlays"] + [{"owner": "SecurityAgent", "bundle": "x.y"}])
+    front = {**DESK, "wins": [W("SecurityAgent", 1000, 71, [0, 0, 10, 10], "x.y")] + DESK["wins"]}
+    assert emu_prompt(front, CLICK_PAGE)["owner"] == "SecurityAgent"  # the security list is checked first
 
 
 def test_an_empty_or_broken_window_list_means_nothing_is_done(tmp_path):
@@ -446,15 +555,48 @@ def test_ask_consent_needs_a_point_on_a_box_that_is_up(tmp_path):
     asyncio.run(run())
 
 
-def test_h1_check_and_post_are_one_call_and_long_typing_stops_when_a_prompt_comes_up(tmp_path):
+def test_h1_each_posting_call_checks_then_types_one_piece_and_long_typing_stops_at_a_prompt(tmp_path):
     async def run():
-        d, a, r, sent, told = on(tmp_path, [CLEAR, CLEAR, TCC])
+        d, a, r, sent, told = on(tmp_path, [CLEAR, CLEAR, CLEAR, TCC])  # before, piece 1, piece 2, piece 3: box
         out = await d.do("type", ["a" * 50])
         assert out["ok"] is False and "may not have arrived" in out["reason"]
-        assert [c[2] for c in r.calls] == ["a" * 20, "a" * 20]  # the third chunk was never sent
-        assert r.guards == 1 and len(told) == 1  # one osascript call: no gap between check and keys
+        assert [c[2] for c in r.calls] == ["a" * 20, "a" * 20]  # the third piece was never sent
+        assert r.guards == 4 and len(told) == 1  # a read, then one call per piece (check right before its keys)
         r.fronts, r.calls = [CLEAR], []
-        assert (await d.do("click", ["1", "2"]))["ok"] and r.guards == 2 and len(r.calls) == 1
+        assert (await d.do("click", ["1", "2"]))["ok"] and len(r.calls) == 1
+    asyncio.run(run())
+
+
+def test_real_mac_lost_keys_are_caught_by_reading_the_field_back(tmp_path):
+    """hb-mac: keystrokes vanished while the guard reported ok. The after-check reads the focused field back."""
+    async def run():
+        d, a, r, sent, told = on(tmp_path)
+        r.field = "Dear "
+        assert (await d.do("type", ["team, hello"])) == {"ok": True, "checked": True} and r.field == "Dear team, hello"
+        r.lose = True
+        out = await d.do("type", ["again"])
+        assert out["ok"] is False and "isn't in the field" in out["reason"]
+        r.field = None  # a field macOS can't read back: the front / prompt check is all there is
+        assert (await d.do("type", ["x"])) == {"ok": True, "checked": False}
+    asyncio.run(run())
+
+
+def test_the_after_check_is_its_own_call_after_the_post(tmp_path):
+    """The posting call must end right after the post (keys are lost otherwise): the check after it is a separate
+    read, for type, key and click alike."""
+    async def run():
+        d, a, r, sent, told = on(tmp_path)
+        seen = []
+        orig = r.guard
+
+        def spy(c):
+            seen.append(c["act"])
+            return orig(c)
+        r.guard = spy
+        for act, args in (("key", ["return"]), ("click", ["1", "2"]), ("type", ["hi"])):
+            seen.clear()
+            assert (await d.do(act, args))["ok"], act
+            assert seen == ([act, "read"] if act != "type" else ["read", "type", "read"]), act
     asyncio.run(run())
 
 
@@ -470,14 +612,14 @@ def test_a_prompt_that_comes_up_after_a_click_is_told_not_answered(tmp_path):
 def test_typing_is_ok_only_if_the_same_app_is_in_front_and_no_prompt_came_up(tmp_path):
     async def run():
         d, a, r, sent, told = on(tmp_path, [CLEAR, CLEAR])
-        assert (await d.do("type", ["hello"])) == {"ok": True}
-        r.fronts = [CLEAR, {**CLEAR, "app": "Terminal", "pid": 200}]
+        assert (await d.do("type", ["hello"])) == {"ok": True, "checked": False}
+        r.fronts = [CLEAR, CLEAR, {**CLEAR, "app": "Terminal", "pid": 200}]  # before, the piece, after: Terminal
         out = await d.do("type", ["hello"])
         assert out["ok"] is False and "may not have arrived" in out["reason"] and "Terminal" in out["reason"]
         r.fronts = [CLEAR, TCC]  # a prompt came up while typing: the keys went to it or were held
         out = await d.do("key", ["return"])
         assert out["ok"] is False and "may not have arrived" in out["reason"] and len(told) == 1
-        r.fronts = [CLEAR, RuntimeError("osascript exited 1")]
+        r.fronts = [CLEAR, CLEAR, RuntimeError("osascript exited 1")]  # the after-check fails
         assert (await d.do("type", ["hello"]))["ok"] is False
         assert len([c for c in r.calls]) == 4  # every one of those was typed once; never retried
     asyncio.run(run())
@@ -521,7 +663,7 @@ def test_h1_a_prompt_that_comes_up_mid_run_never_gets_a_return_tab_or_space(tmp_
     """The box appears while "hello" is being typed: the check right before the Return stops it."""
     async def run():
         for text in ("hello\nworld", "hello\tworld", "hello\rworld", "hello world"):
-            d, a, r, sent, told = on(fresh(tmp_path), [CLEAR, TCC])  # start: clear; before the 2nd piece: the box
+            d, a, r, sent, told = on(fresh(tmp_path), [CLEAR, CLEAR, TCC])  # before, "hello", the next: the box
             out = await d.do("type", [text])
             assert out["ok"] is False and "may not have arrived" in out["reason"]
             assert [c[2] for c in r.calls] == ["hello"], text  # the Return / Tab / space was never sent
@@ -549,3 +691,85 @@ def test_ask_consent_reads_the_box_off_the_event_loop(tmp_path, monkeypatch):
         assert (await d.ask_consent("x", None, AT))["decision"] == "denied"
     asyncio.run(run())
     assert seen == [False]
+
+
+def test_type_refuses_control_characters():
+    """Security re-review: \x03 is the Mac Enter key code; inside a letter run it could press a dialog's default
+    button between checks. Only Return/Tab/newline are allowed (they are sent one by one after a check)."""
+    for bad in ("aaaa\x03", "x\x1b", "a\x7f", "\x00"):
+        with pytest.raises(ValueError):
+            dk.argv("type", [bad])
+    assert dk.argv("type", ["ok\tthen\nnext\r"])
+
+
+def test_returns_go_as_key_codes_and_land(tmp_path):
+    """Real Mac: keystroke of a newline types nothing. Return / newline go as key code 36, Tab as 48."""
+    async def run():
+        d, a, r, sent, told = on(tmp_path)
+        r.field = ""
+        assert (await d.do("type", ["first line\nsecond"])) == {"ok": True, "checked": True}
+        assert r.field == "first line\nsecond" and ["guard", "type", "\n", "kc=36"] in r.calls
+        assert (await d.do("type", ["a\tb"]))["ok"] and ["guard", "type", "\t", "kc=48"] in r.calls
+    asyncio.run(run())
+
+
+def test_readback_tolerates_auto_capitals_but_catches_lost_text_and_lost_returns(tmp_path):
+    async def run():
+        d, a, r, sent, told = on(tmp_path)
+        r.field, r.shape = "", lambda v: v[:1].upper() + v[1:]  # TextEdit: "abc def" -> "Abc def"
+        assert (await d.do("type", ["abc def"])) == {"ok": True, "checked": True} and r.field == "Abc def"
+    asyncio.run(run())
+    assert dk.landed("", "Abc def", "abc def") == ""
+    assert "isn't in the field" in dk.landed("x", "x", "hello")  # nothing arrived
+    assert "isn't in the field" in dk.landed("", "he", "hello world")  # most of it missing
+    assert "Return" in dk.landed("", "line oneline two", "line one\nline two")  # the Return was lost
+    assert dk.landed("", "line one\nline two", "line one\nline two") == ""
+
+
+def test_crlf_is_one_return():
+    assert dk.segments("a\r\nb") == ["a", "\n", "b"]
+
+
+@pytest.mark.parametrize("role", ["AXWindow", "AXScrollArea", "AXButton", None])
+def test_typing_needs_a_focused_text_field(tmp_path, role):
+    """Real Mac: a read-only TextEdit document has the focus on its window (no value); the keys went nowhere and
+    the guard said ok. Now nothing is typed and it says why."""
+    async def run():
+        d, a, r, sent, told = on(tmp_path)
+        r.role, r.field = role, None
+        out = await d.do("type", ["hello"])
+        assert out["ok"] is False and "no text field has the focus" in out["reason"] and r.calls == []
+    asyncio.run(run())
+
+
+def test_a_password_field_is_typed_but_not_read_back(tmp_path):
+    async def run():
+        d, a, r, sent, told = on(tmp_path)
+        r.role, r.field = "AXSecureTextField", ""
+        assert (await d.do("type", ["hunter2"])) == {"ok": True, "checked": False} and len(r.calls) == 1
+    asyncio.run(run())
+
+
+def test_in_page_field_tells_a_page_field_from_the_address_bar():
+    assert dk.in_page_field(PAGE_FIELD) and dk.in_page_field(["AXComboBox", "AXWebArea"])
+    for chain in (ADDRESS_BAR, ["AXWebArea", "AXScrollArea"], ["AXButton", "AXWebArea"], [], None, "x"):
+        assert not dk.in_page_field(chain), chain
+
+
+def test_js_card_helpers_match_python(tmp_path):
+    """The real JS inPageField / onSite (what the card call runs) against the Python ones, in node."""
+    import shutil
+    import subprocess
+    from relay.card import on_site
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    chains = [PAGE_FIELD, ADDRESS_BAR, ["AXWebArea", "AXScrollArea"], ["AXComboBox", "AXWebArea"], [], ["AXTextField"]]
+    urls = ["https://shop.example/x", "https://www.shop.example:443/c", "http://shop.example/", "https://evil.example/",
+            "https://shop.example:x@evil.example/", "https://user@evil.example/", "https://shop.example.evil.example/",
+            "https://notshop.example/", "https://SHOP.example/", "", "https://shop.example\uff0fevil.example/"]
+    src = tmp_path / "h.js"
+    src.write_text(dk.JS_RULES + "\nconsole.log(JSON.stringify([" + json.dumps(chains) + ".map(inPageField),"
+                   + json.dumps(urls) + ".map(function(u){return onSite(u,'shop.example');})]));", encoding="utf-8")
+    out = json.loads(subprocess.run([node, str(src)], capture_output=True, text=True, timeout=30).stdout)
+    assert out == [[dk.in_page_field(ch) for ch in chains], [on_site(u, "shop.example") for u in urls]]

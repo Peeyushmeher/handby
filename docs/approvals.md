@@ -244,14 +244,34 @@ and `open -a`. Inputs are passed as arguments and never pasted into a script.
    - a window of UserNotificationCenter (it shows the "wants access to control" prompts), SecurityAgent,
      CoreServicesUIAgent, coreautha, LocalAuthenticationRemoteService or universalAccessAuthWarn;
    - System Settings anywhere on screen, or the login window in front;
-   - any window above the normal layer from another app than the front one, unless it is the Dock / menu bar /
-     status-item layer or a known system process. A floating window of another app (a video call bar, picture in
-     picture) also refuses: better than missing a box.
+   - another app's window above the normal layer (not the Dock / menu bar / status-item layer, not a known system
+     process, not a known overlay) when it can take the input: at the modal-panel level (8) always; for a click
+     or move, when it is under the point or covers more than half of the window under the point; for typing and
+     keys, when its app holds the keyboard focus (AX focused application). Floating overlays such as dictation
+     pills, call bubbles or Raycast don't take keys and aren't under the click, so they no longer stop control.
+     If the focus can't be read, every such window refuses typing, as before.
+   - Known overlays (`RULES["overlays"]`, matched by window owner AND the exact bundle id of the owner process,
+     e.g. Wispr Flow, `com.electron.wispr-flow`; its helper processes have other ids and are not exempt) are
+     skipped. The security processes above are checked first, so that list can
+     never let a consent or password box through.
    The phone is told once, spoken and on the status line, with the box's own text when macOS lets it be read. If
    the window list can't be read, is empty, or lacks the Dock / Window Server (a broken read), nothing is done.
-   - **Long typing** goes in runs of up to 20 letters, with the check again before each run. Every Return,
-     newline, Tab and space is sent on its own, right after a check, so a box that comes up mid-run can get
-     letters but never the key that answers it.
+   - **Long typing** goes in runs of up to 20 letters, each in its own osascript call that checks and then types
+     it. Every Return, newline, Tab and space is sent on its own, right after a check, so a box that comes up
+     mid-run can get letters but never the key that answers it.
+   - Each posting call ends right after its keys or click: on a real Mac, System Events keystrokes were lost when
+     the osascript lived on for ~100 ms after them, and the guard still said ok. The after-check is a separate
+     short call. For typing it also reads the focused field back (AX value) where macOS allows it; text that
+     isn't there gives `ok: false` "keys may not have arrived". The check allows for what fields do to text
+     (auto-capitals, autocorrect): case does not matter, most letters and about the typed length must be there,
+     and every line break must be. Text with a Tab is not checked (Tab moves to another field). Return, newline
+     and Tab are sent as key codes (36, 48): on a real Mac a System Events keystroke of them types nothing.
+   - `type` needs a text element with the focus (AX role text area, text field, combo box, search field, web
+     area, or secure text field). Anything else (a window, a button, a read-only document), or a focus that can't
+     be read, gives `ok: false` "no text field has the focus" and nothing is typed: use `key` for shortcuts. A
+     password (secure) field is typed but can't be read back: the answer says `checked: false`. Known gap: a web
+     page whose focus is the page itself (AXWebArea, no input focused) is allowed, and comes back unchecked. Password boxes and canvases can't be read back:
+     there only the front / prompt check applies.
    - Not covered: a box from a process not on the list that is itself the front app at the normal layer looks
      like that app's own window. Treating the front app's raised windows as prompts would also stop typing
      whenever a browser shows its autocomplete or a menu, so it is left out.
@@ -268,7 +288,8 @@ and `open -a`. Inputs are passed as arguments and never pasted into a script.
      own window is not seen (the password box itself is SecurityAgent's, which is). The window read is UNTESTED
      ON MAC in CI. And this guards Handby's own computer control only: **the agent's own shell can still drive
      System Events (or post events) itself if its terminal app has Accessibility** in System Settings. Don't give
-     the agent's terminal Accessibility; the P6 helper is the real fix.
+     the agent's terminal Accessibility; the P6 helper is the real fix. Likewise a shell running as you can read
+     a filled card field (Chrome remote debugging, a loaded extension, AppleScript `execute javascript`).
 
 Screenshots are saved to `<home>/screens/` and resized so that image pixels equal click points (Retina is 2x).
 The first time, macOS asks for **Screen Recording** and **Accessibility** for the relay's Python.
@@ -348,11 +369,28 @@ changes them, and the phone is told.
 - **Prompts first (O-0221):** before the field is taken out, the relay checks that no OS security box is up: on
   the Mac the same check as computer control (and that Python has Accessibility, or typing can't work); on Windows
   a UAC (`consent.exe`) or Windows Security credential box (`CredentialUIBroker.exe`), where a failed check counts
-  as a box. Refused that way, nothing is used up. While typing, the check runs in the same place as the keys,
-  before every 8 characters: on the Mac inside the typing AppleScript (by process name, plus the front app still
-  the browser), on Windows in-process (the window still in front, and the input desktop is the normal one, not
+  as a box. Refused that way, nothing is used up. While typing, the check runs right before every 8 characters:
+  on the Mac the fast window check of computer control (CGWindowList, the same prompt rules), then a short
+  AppleScript that checks the front browser is still on the shop's site, types those 8 characters and ends
+  (asking System Events about processes took ~8 s per name on a real Mac and the fill timed out); on Windows
+  in-process (the window still in front, and the input desktop is the normal one, not
   UAC's secure desktop or the lock screen). A box that comes up part way gives "keys may not have arrived"
   (`card_fill_unsure`), and that field is used up.
+- **Only into a field in the page (security review):** an agent could press Cmd+L / Ctrl+L before the fill or
+  between chunks, and the browser would send the typed number to its search engine as suggestions. On the Mac,
+  before the release and in every chunk, the focused element must be a text field, combo box or text area with the
+  web page (AXWebArea) among its parents, never the browser toolbar. Its role chain is walked with System Events
+  on the front browser process only (at most 25 steps, 3 s, refused if incomplete). Not so before the release:
+  nothing is used up; in a later chunk: "keys may not have arrived", field used up. On Windows the address bar read
+  with UI Automation must not have the keyboard focus, checked before the release and again right before typing.
+- **One call per chunk (Mac):** each 8-character chunk is ONE JXA call that checks for a security prompt, the
+  focus chain, and that the front browser's page is on the shop's site over https, then types the chunk and exits
+  at once. There is no gap between the checks and the keys. The chunk is inside the script (stdin), never an
+  argument.
+- **What this can't stop:** a program running as you can read a filled card field anyway: Chrome's remote
+  debugging port, a loaded browser extension, or AppleScript `execute javascript` in the page. Same as the
+  agent-shell note under computer control: these checks stop mistakes and page tricks, not a hostile agent with
+  your access.
 - **Windows ceiling:** the Mac asks the browser for the page's real address. Windows has no such API without
   extra software, so Handby reads the *displayed* address-bar text with UI Automation (`relay/wintype.py`, a
   read-only PowerShell script). It uses only the browser's own address bar under its toolbar, never a text box in
@@ -367,7 +405,10 @@ changes them, and the phone is told.
     checked. A navigation or tab switch inside the same window in that gap isn't noticed.
   - The keys go wherever focus is. A frame on the shop's page that grabs focus, or a keyboard hook, gets them.
     That's true of any typing.
-- Mac: the in-script check also refuses an address with `user:pass@` before the host (UNTESTED ON MAC).
+  - Known limit: the UI Automation snapshot and SendInput are separate steps (the window and the input desktop
+    are re-checked before every 8 characters, the address bar is not), so a focus change inside the browser in
+    that gap isn't seen.
+- Mac: the per-chunk check also refuses an address with `user:pass@` before the host.
   Linux: cards can be saved but are never typed.
 - **Limit:** until the P6 helper runs as another OS user, this can't stop a hostile agent. It runs as the same
   user, Credential Manager has no per-app lock, and a typed number is visible in the page. That's why the
