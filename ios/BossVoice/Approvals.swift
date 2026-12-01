@@ -151,6 +151,12 @@ struct ApprovalCard: Identifiable, Equatable {
     /// 1 = a plain Yes tap (low risk, e.g. "do you mean this?"); 2 = Face ID signs the payload.
     let tier: Int
     var needsFaceID: Bool { tier >= 2 }
+    /// O-0222: an admin script runs as SYSTEM. Approve stays off until the whole script was scrolled into view.
+    var mustReadToEnd: Bool { action == "admin_script" }
+    /// O-0222 review M1: the script's real lines, numbered from 1 (empty lines kept), one row each on the card.
+    static func numberedLines(_ text: String) -> [(Int, String)] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { ($0.offset + 1, String($0.element)) }
+    }
 
     static func == (a: ApprovalCard, b: ApprovalCard) -> Bool { a.payload == b.payload }
 
@@ -185,7 +191,10 @@ struct ApprovalCard: Identifiable, Equatable {
 
 /// The messages this phone sends (docs/approvals.md tables). JSON with sorted keys, `"v": 1`.
 enum ApprovalMessage {
-    static func signedMessage(_ payload: String) -> Data { Data((payload + "\napprove").utf8) }
+    /// O-0222: a script yes signs a different word, so an app that can't show the whole script can't approve one.
+    static func signedMessage(_ payload: String, action: String = "") -> Data {
+        Data((payload + (action == "admin_script" ? "\napprove-script" : "\napprove")).utf8)
+    }
 
     static func key(_ s: ApprovalSigner) -> Data {
         encode(["type": "approval_key", "v": 1, "key_id": s.keyID, "pub": s.publicKeyX963.base64EncodedString()])
@@ -285,7 +294,7 @@ final class ApprovalCenter: ObservableObject {
             return nil
         }
         guard let signer else { return keyProblem }
-        let msg = ApprovalMessage.signedMessage(card.payload)
+        let msg = ApprovalMessage.signedMessage(card.payload, action: card.action)
         let reason = "Approve: \(card.summary.isEmpty ? card.title : card.summary)"
         do {
             let sig = try await Task.detached { try signer.sign(msg, reason: reason) }.value

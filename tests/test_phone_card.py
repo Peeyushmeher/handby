@@ -240,8 +240,9 @@ def test_e2e_relay_types_the_phone_card_only_on_the_site(env):
         assert not any(v in a for v in (NUM, CVC, "Test Person") for a in argv)
         typed.append(re.search(r'set v to "(.*)"', script).group(1))
         return ""
+    from test_desktop import Runner  # O-0221: the faked window list (no prompt up)
     cards = Cards(c.data.parent / "home", approvals, buying, platform="darwin", front_url=lambda: tuple(front),
-                  typer=typer)
+                  typer=typer, runner=Runner())
     front[1] = "http://shop.example/checkout"  # not https: refused, nothing used up
     assert asyncio.run(cards.fill("number", pid))["ok"] is False and not typed
     front[1] = "https://shop.example/checkout"

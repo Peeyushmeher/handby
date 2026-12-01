@@ -154,26 +154,31 @@ def claude_native(home: Path, *, win: bool) -> Path:
     return home / ".local" / "bin" / ("claude.exe" if win else "claude")
 
 
-def agent_plan(presets: dict, *, win: bool, home: Path, which=None) -> tuple[str, str | None]:
-    """(preset, its executable) for the first installed agent, also a just-installed Claude Code that isn't on
-    this process's PATH yet; ("", None) = none installed."""
+def agent_plans(presets: dict, *, win: bool, home: Path, which=None) -> list[tuple[str, str]]:
+    """[(preset, its executable)] for every installed agent with a browser sign-in (Claude Code, Codex), also a
+    just-installed Claude Code that isn't on this process's PATH yet."""
     which = which or shutil.which
+    found = []
     for k, p in presets.items():
-        if k != "custom" and p.get("first"):
+        if k != "custom" and p.get("first") and p.get("signin"):
             exe = which(p["first"][0])
+            if not exe and p["first"][0] == "claude" and claude_native(home, win=win).exists():
+                exe = str(claude_native(home, win=win))
             if exe:
-                return k, exe
-            if p["first"][0] == "claude" and claude_native(home, win=win).exists():
-                return "claude", str(claude_native(home, win=win))
-    return "", None
+                found.append((k, exe))
+    return found
 
 
-def agent_run(argv: list[str], interactive: bool = False) -> int:
-    quiet = {}
-    if argv[1:] == ["auth", "status"]:  # t7y: only its exit code matters; its JSON shows the account's email
-        quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+def agent_plan(presets: dict, *, win: bool, home: Path, which=None) -> tuple[str, str | None]:
+    """The first of agent_plans(); ("", None) = none installed."""
+    return (agent_plans(presets, win=win, home=home, which=which) or [("", None)])[0]
+
+
+def agent_run(argv: list[str], interactive: bool = False, quiet: bool = False) -> int:
+    # quiet: a sign-in status check; only its exit code matters (its output can show the account's email)
+    kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if quiet else {}
     try:
-        return subprocess.run(argv, **quiet).returncode
+        return subprocess.run(argv, **kw).returncode
     except OSError as e:
         print(f"could not run {argv[0]}: {e}")
         return 1
@@ -183,39 +188,159 @@ def _interactive() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def _on_path(d: str) -> None:
+    """So init / doctor / the relay started by this same install run find a just-installed program."""
+    if d and d not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+
+
+# Codex: OpenAI's documented install is `npm install -g @openai/codex`, so it needs Node.js (LTS) first.
+NODE_INSTALL = {True: ["winget", "install", "-e", "--id", "OpenJS.NodeJS.LTS", "--silent",
+                       "--accept-package-agreements", "--accept-source-agreements"],
+                False: ["brew", "install", "node"]}
+NODE_WIN_DIR = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "nodejs"
+CODEX_INSTALL = ["npm", "install", "-g", "@openai/codex"]
+
+
+def _npm() -> str | None:
+    if shutil.which("npm"):
+        return shutil.which("npm")
+    return str(NODE_WIN_DIR / "npm.cmd") if WIN and (NODE_WIN_DIR / "npm.cmd").exists() else None
+
+
+def _yes(q: str) -> bool:
+    return _interactive() and input(q).strip().lower() in ("", "y", "yes")
+
+
+def install_codex(yes: bool) -> bool:
+    """Node.js LTS if missing (asks first unless --yes), then OpenAI's npm package. True = `codex` is on PATH."""
+    if not _npm():
+        if not WIN and not shutil.which("brew"):
+            print("Codex needs Node.js: install it from https://nodejs.org (LTS), then run the installer again.")
+            return False
+        how = "winget" if WIN else "Homebrew"
+        if not yes and not _yes(f"Codex needs Node.js. Install Node.js LTS now (with {how})? [Y/n] "):
+            print("Skipped. Install Node.js LTS from https://nodejs.org (LTS) and run the installer again.")
+            return False
+        print("Installing Node.js LTS...", flush=True)
+        agent_run(NODE_INSTALL[WIN])
+        if WIN:
+            _on_path(str(NODE_WIN_DIR))
+    npm = _npm()
+    if not npm:
+        print("Node.js did not install. Install it from https://nodejs.org (LTS), then run the installer again.")
+        return False
+    print("Installing Codex (OpenAI's npm package @openai/codex)...", flush=True)
+    if agent_run([npm, *CODEX_INSTALL[1:]]) != 0:
+        print(f"Codex did not install. Run this in a new window, then the installer again:\n  {' '.join(CODEX_INSTALL)}")
+        return False
+    try:  # npm's global folder: %APPDATA%\npm on Windows, <prefix>/bin elsewhere; often not on PATH yet
+        prefix = subprocess.run([npm, "prefix", "-g"], capture_output=True, text=True, timeout=60).stdout.strip()
+        if prefix:
+            _on_path(prefix if WIN else str(Path(prefix) / "bin"))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    if not shutil.which("codex"):
+        print(f"Codex did not install. Run this in a new window, then the installer again:\n  {' '.join(CODEX_INSTALL)}")
+        return False
+    return True
+
+
+def install_claude() -> bool:
+    cmd = CLAUDE_INSTALL[WIN]
+    print("Installing Claude Code (Anthropic's official installer)...", flush=True)
+    if agent_run(cmd) != 0 or not claude_native(Path.home(), win=WIN).exists() and not shutil.which("claude"):
+        print(f"Claude Code did not install. Run this in a new window, then the installer again:\n  {cmd[-1]}")
+        return False
+    return True
+
+
+CHOICES = ("claude", "codex")  # what the installer offers to install when no agent is here
+
+
+def choose_agent(found: list[tuple[str, str]], presets: dict, want: str | None, yes: bool) -> str | None:
+    """Which agent to use: --agent wins; several installed -> pick one (Enter = the first); one -> that one;
+    none -> offer Claude or ChatGPT (Codex), Enter = Claude. None = nothing chosen."""
+    if want:
+        return want
+    name = lambda k: presets[k].get("name", k)  # noqa: E731
+    if len(found) == 1:
+        print(f"Using {name(found[0][0])}: the AI installed on this computer.")
+        return found[0][0]
+    if found:
+        if not _interactive():
+            print(f"Using {name(found[0][0])} (also installed: {', '.join(name(k) for k, _ in found[1:])}).")
+            return found[0][0]
+        print("These AIs are installed on this computer. Which one should answer your phone?")
+        keys = [k for k, _ in found]
+    else:
+        if not _interactive():
+            if yes:
+                return "claude"
+            print("No AI agent found. Install Claude Code or Codex, then run the installer again:\n"
+                  f"  {CLAUDE_INSTALL[WIN][-1]}\n  {' '.join(CODEX_INSTALL)}")
+            return None
+        print("No AI agent found. Which AI do you use?")
+        keys = list(CHOICES)
+    for i, k in enumerate(keys, 1):
+        print(f"  {i}) {name(k)}")
+    while True:
+        ans = input("Type a number and press Enter [1]: ").strip()
+        if ans in ("", "1"):
+            return keys[0]
+        if ans.isdigit() and 1 <= int(ans) <= len(keys):
+            return keys[int(ans) - 1]
+        if ans.lower() in ("n", "no", "q"):
+            return None
+        print(f"Type a number from 1 to {len(keys)}.")
+
+
+AGENT_CHOICE = "agent-choice"  # <home>/agent-choice: setup-agent's pick; init uses it once, then deletes it
+
+
 def cmd_setup_agent(a) -> int:
-    """Installer step: an AI agent on this computer, logged in. Installs Claude Code if there is none (asks first,
-    unless --yes), then its browser login. 0 = ready; 1 = a step is left for the person (said plainly)."""
+    """Installer step: an AI agent on this computer, signed in. Offers what is installed (or to install Claude Code
+    or Codex), then its browser sign-in. 0 = ready; 1 = a step is left for the person (said plainly)."""
     home = Path.home()
-    agent, exe = agent_plan(load_presets(), win=WIN, home=home)
+    presets = load_presets()
+    want = getattr(a, "agent", None)
+    if want and want not in CHOICES:
+        print(f"--agent wants one of: {', '.join(CHOICES)}")
+        return 1
+    found = agent_plans(presets, win=WIN, home=home)
+    agent = choose_agent(found, presets, want, a.yes)
     if not agent:
-        cmd = CLAUDE_INSTALL[WIN]
-        if not a.yes and not (_interactive() and input(
-                "No AI agent found. Install Claude Code now (Anthropic's official installer, about 1 minute)? [Y/n] "
-        ).strip().lower() in ("", "y", "yes")):
-            print(f"Skipped. Install Claude Code yourself, then run the installer again:\n  {cmd[-1]}")
+        print("Skipped: no AI agent set up. Run the installer again when you want one.")
+        return 1
+    if getattr(a, "home", None):
+        try:
+            Path(a.home).mkdir(parents=True, exist_ok=True)
+            (Path(a.home) / AGENT_CHOICE).write_text(agent, encoding="utf-8")
+        except OSError as e:
+            print(f"could not save the choice ({e}): run  {APP_SLUG} init --agent {agent}")
+    exe = dict(found).get(agent)
+    if not exe:
+        # picking it from the menu is the yes; --agent alone still asks (unless --yes)
+        if agent == "codex":
+            ok = install_codex(a.yes)  # it asks before installing Node.js (a system-wide program)
+        else:
+            ok = (a.yes or not want or _yes("Install Claude Code now (Anthropic's official installer)? [Y/n] ")) \
+                and install_claude()
+        exe = dict(agent_plans(load_presets(), win=WIN, home=home)).get(agent) if ok else None
+        if not exe:
             return 1
-        print("Installing Claude Code (Anthropic's official installer)...", flush=True)
-        if agent_run(cmd) != 0 or not claude_native(home, win=WIN).exists() and not shutil.which("claude"):
-            print(f"Claude Code did not install. Run this in a new window, then the installer again:\n  {cmd[-1]}")
-            return 1
-        agent, exe = agent_plan(load_presets(), win=WIN, home=home)
-    if agent != "claude":
-        print(f"Agent: {agent} ({exe})")
-        return 0
-    bindir = str(Path(exe).parent)  # so init / doctor / the relay find it in this same install run
-    if bindir not in os.environ.get("PATH", "").split(os.pathsep):
-        os.environ["PATH"] = bindir + os.pathsep + os.environ.get("PATH", "")
-    if agent_run([exe, "auth", "status"]) == 0:
-        print("Claude Code is installed and signed in.")
+    _on_path(str(Path(exe).parent))
+    si, label = presets[agent]["signin"], presets[agent].get("name", agent)
+    login = f"{presets[agent]['first'][0]} {' '.join(si['login'])}"
+    if agent_run([exe, *si["status"]], quiet=True) == 0:
+        print(f"{label} is installed and signed in.")
         return 0
     if not _interactive():
-        print("Claude Code needs signing in once: open a new window and run  claude auth login")
+        print(f"{label} needs signing in once: open a new window and run  {login}")
         return 1
-    print("A browser window opens now: sign in with your Claude account (Pro or Max), then come back here.",
-          flush=True)
-    if agent_run([exe, "auth", "login"], interactive=True) != 0:
-        print("Not signed in yet. Later, open a new window and run  claude auth login")
+    print(f"A browser window opens now: sign in with {si['account']}, then come back here.", flush=True)
+    if agent_run([exe, *si["login"]], interactive=True) != 0:
+        print(f"Not signed in yet. Later, open a new window and run  {login}")
         return 1
     return 0
 
@@ -446,7 +571,11 @@ def cmd_init(a) -> int:
         login = ""
     name_default = default_user_name(base.user_name, login)
     name = a.name or (_ask("Your name", name_default) if ia else name_default)
-    agent = a.agent or (detect_agent(presets) if first_run else base.agent.preset)
+    chose = home / AGENT_CHOICE  # the installer's setup-agent step: what the person picked (or installed)
+    picked = chose.read_text(encoding="utf-8").strip() if chose.exists() else ""
+    chose.unlink(missing_ok=True)
+    agent = a.agent or (picked if picked in presets else "") or (
+        detect_agent(presets) if first_run else base.agent.preset)
     if ia and not a.agent:
         print("Coding agents:")
         for k, p in presets.items():
@@ -921,10 +1050,13 @@ def cmd_doctor(a) -> int:
         else:
             v = agent_version(path)
             (ok if v else fix)(f"agent {cfg.agent.preset}: " + (v or f"`{exe} --version` failed; reinstall it"))
-            if v and cfg.agent.preset == "claude":  # O-0135: installed is not enough, it must be signed in
-                signed = agent_run([path, "auth", "status"]) == 0
-                (ok if signed else fix)("Claude Code signed in" if signed else
-                                        "Claude Code is not signed in: open a new window and run  claude auth login")
+            pr = load_presets().get(cfg.agent.preset, {})
+            si, label = pr.get("signin"), pr.get("name", cfg.agent.preset)
+            if v and si:  # O-0135: installed is not enough, it must be signed in
+                signed = agent_run([path, *si["status"]], quiet=True) == 0
+                (ok if signed else fix)(f"{label} signed in" if signed else
+                                        f"{label} is not signed in: open a new window and run  "
+                                        f"{exe} {' '.join(si['login'])}")
 
     if cfg.network.mode == "tailscale":
         try:
@@ -1300,8 +1432,10 @@ def parser() -> argparse.ArgumentParser:
     un.add_argument("--purge", action="store_true", help=f"also delete ~/.{APP_SLUG} (pairing, keys, models)")
     un.add_argument("--also", action="append", choices=["tailscale", "claude"],
                     help="also remove this other app (repeatable); ~/.claude is always kept")
-    sa = sub.add_parser("setup-agent", help="install Claude Code if no agent is installed, then sign in")
+    sa = sub.add_parser("setup-agent", help="pick the AI (Claude Code or Codex), install it if missing, then sign in")
     sa.add_argument("--yes", action="store_true", help="install without asking (the installer's -Yes)")
+    sa.add_argument("--agent", choices=list(CHOICES), help="claude or codex (else: what is installed, or it asks)")
+    sa.add_argument("--home", help="the home init will use: the choice is saved there for init")
     sub.add_parser("devices", help="list the paired phone")
     r = sub.add_parser("revoke", help="unpair a phone")
     r.add_argument("device_id")
@@ -1339,7 +1473,7 @@ def parser() -> argparse.ArgumentParser:
     le = sub.add_parser("learn", help="teach a task once: it watches, asks why, then does it alone",
                         add_help=False)
     le.add_argument("rest", nargs=argparse.REMAINDER)
-    ct = sub.add_parser("control", help="Mac screen / mouse / keyboard (off until the panel turns it on)",
+    ct = sub.add_parser("control", help="screen / mouse / keyboard, Mac or Windows (off until the panel turns it on)",
                         add_help=False)
     ct.add_argument("rest", nargs=argparse.REMAINDER)
     return p
@@ -1352,20 +1486,25 @@ def _cfg_file(cfg: Config) -> Path:
 
 
 def cmd_agent(a) -> int:
-    """`agent start`: Claude Code in a Herdr terminal Handby owns, so the relay can bring it back after a restart."""
+    """`agent start`: the agent (Claude Code or Codex) in a Herdr terminal Handby owns. Claude Code also comes back
+    after a restart (recovery resumes its session); Codex is started fresh by `agent start` again."""
     import uuid as uuid_mod
     from relay import recovery as rv
     cfg = _cfg()
-    hc, exe = shutil.which("hc"), shutil.which("claude")
+    codex = cfg.agent.preset == "codex"
+    name = "Codex" if codex else "Claude Code"
+    hc, exe = shutil.which("hc"), shutil.which("codex" if codex else "claude")
     if not hc:
         print("FIX: hc (herdr-core) is not on PATH: install Herdr first", file=sys.stderr)
         return 1
     if not exe:
-        print(f"FIX: Claude Code is not installed: run `{APP_SLUG} setup-agent` first", file=sys.stderr)
+        print(f"FIX: {name} is not installed: run `{APP_SLUG} setup-agent --agent {'codex' if codex else 'claude'}`"
+              " first", file=sys.stderr)
         return 1
     cwd, tf = Path(cfg.agent.cwd), cfg.home / rv.TERMINAL_FILE
     cwd.mkdir(parents=True, exist_ok=True)
-    rv.install_hook(cwd, cfg.home)  # e5: always, so /clear and compaction keep the session id current
+    if not codex:
+        rv.install_hook(cwd, cfg.home)  # e5: always, so /clear and compaction keep the session id current
     r = subprocess.run([hc, "get", rv.AGENT_NAME, "--json"], capture_output=True, text=True, errors="replace",
                        timeout=rv.HC_TIMEOUT_S)
     try:
@@ -1378,18 +1517,21 @@ def cmd_agent(a) -> int:
             rv.write_json(tf, {"terminal": rv.AGENT_NAME})  # not started by us: no flag is assumed (e10)
     else:
         sid = str(uuid_mod.uuid4())
+        argv = [exe, "--dangerously-bypass-approvals-and-sandbox"] if codex else [exe, "--session-id", sid, rv.BYPASS]
         r = subprocess.run([hc, "run", "--bg", "--keep", "--no-parent", "--name", rv.AGENT_NAME, "--cwd", str(cwd),
-                            "--", exe, "--session-id", sid, rv.BYPASS], capture_output=True, text=True,
-                           errors="replace", timeout=30)
+                            "--", *argv], capture_output=True, text=True, errors="replace", timeout=30)
         if r.returncode != 0:
             print(f"Herdr would not start the agent: {(r.stderr or r.stdout).strip()[-300:]}", file=sys.stderr)
             return 1
-        rv.write_json(tf, {"terminal": rv.AGENT_NAME, "started": {"session": sid, "bypass": True}})
-        print(f"started Claude Code in the Herdr terminal {rv.AGENT_NAME} ({cwd})")
+        rv.write_json(tf, {"terminal": rv.AGENT_NAME} if codex else
+                      {"terminal": rv.AGENT_NAME, "started": {"session": sid, "bypass": True}})
+        print(f"started {name} in the Herdr terminal {rv.AGENT_NAME} ({cwd})")
+    # recovery resumes Claude Code sessions only; e31: Mac stays off until verified
     new = dataclasses.replace(cfg, agent=dataclasses.replace(cfg.agent, adapter="herdr", terminal_file=tf),
-                              agent_recovery=cfg.agent_recovery or not MAC)  # e31: Mac stays off until verified
+                              agent_recovery=False if codex else cfg.agent_recovery or not MAC)
     save_config(new, _cfg_file(cfg))
-    print("after a restart it comes back where it left off" if new.agent_recovery else
+    print(f"after a restart run `{APP_SLUG} agent start` again" if codex else
+          "after a restart it comes back where it left off" if new.agent_recovery else
           f"bringing it back after a restart is not verified on a Mac yet: `{APP_SLUG} recovery on` to try it")
     print(f"run `{APP_SLUG} restart` so your phone talks to it")
     return 0

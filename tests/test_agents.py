@@ -242,7 +242,8 @@ def test_presets_schema():
     keys = {"first", "next", "stdin", "capture_reply", "rules_file", "status"}
     assert {"claude", "codex", "gemini", "aider", "opencode", "custom"} <= presets.keys()
     for name, p in presets.items():
-        assert set(p) - {"events"} == keys and p.get("events") in (None, "claude"), name
+        assert set(p) - {"events", "name", "signin"} == keys and p.get("events") in (None, "claude"), name
+        assert ("signin" in p) == (name in ("claude", "codex")), name  # a browser sign-in the installer runs
         assert p["status"] in ("verified", "experimental")
         assert (p["status"] == "verified") == (name in ("claude", "codex")), name
         if p["stdin"]:

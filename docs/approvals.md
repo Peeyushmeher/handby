@@ -14,8 +14,8 @@ The tier depends on what the action does, not on what the agent says it intends.
 | 2 | phone | a card on the phone, then Face ID; the phone's Secure Enclave key signs the exact request | 120 s |
 | 3 | pc | never by phone or voice: refused, so you do it yourself at the computer | - |
 
-`payment`, `payment_under_cap`, `money_transfer`, `credential_fill`, `bulk_delete` and `desktop_control_on` can
-never go below tier 2: Face ID on every payment, with no under-the-limit skip (O-0139). Everyday browser and app
+`payment`, `payment_under_cap`, `money_transfer`, `credential_fill`, `bulk_delete`, `desktop_control_on` and
+`desktop_consent` can never go below tier 2: Face ID on every payment, with no under-the-limit skip (O-0139). Everyday browser and app
 use (`web_fetch`, `web_search`, `open_app`, the agent's own browser tools) needs no approval. An action not listed is tier 2. The defaults are in `DEFAULT_ACTIONS` (`relay/approvals.py`). Some actions
 can never go below tier 3: changing tiers, raising caps, enabling the admin helper or desktop control,
 resetting the primary email, exporting the vault, crypto or wire transfers, and disabling the audit log.
@@ -237,12 +237,85 @@ and `open -a`. Inputs are passed as arguments and never pasted into a script.
    password fills and big risky actions still ask each time. Turning it off needs nothing.
 3. **The kill switch halts it** at once. Resume needs no new Face ID.
 4. **Every action is in the audit log** (`desktop`). Typed text is logged only as its length.
+5. **Never answers a macOS security prompt (O-0221).** Every click, move, type and key is ONE JXA call that reads
+   the front app and the on-screen windows (NSWorkspace + CGWindowListCopyWindowInfo) and posts the input in the
+   same run, so there is no gap between "checked" and "clicked" in which a prompt could be raised. It is refused
+   (`desktop_refused`) while any of these is up:
+   - a window of UserNotificationCenter (it shows the "wants access to control" prompts), SecurityAgent,
+     CoreServicesUIAgent, coreautha, LocalAuthenticationRemoteService or universalAccessAuthWarn;
+   - System Settings anywhere on screen, or the login window in front;
+   - any window above the normal layer from another app than the front one, unless it is the Dock / menu bar /
+     status-item layer or a known system process. A floating window of another app (a video call bar, picture in
+     picture) also refuses: better than missing a box.
+   The phone is told once, spoken and on the status line, with the box's own text when macOS lets it be read. If
+   the window list can't be read, is empty, or lacks the Dock / Window Server (a broken read), nothing is done.
+   - **Long typing** goes in runs of up to 20 letters, with the check again before each run. Every Return,
+     newline, Tab and space is sent on its own, right after a check, so a box that comes up mid-run can get
+     letters but never the key that answers it.
+   - Not covered: a box from a process not on the list that is itself the front app at the normal layer looks
+     like that app's own window. Treating the front app's raised windows as prompts would also stop typing
+     whenever a browser shows its autocomplete or a menu, so it is left out.
+   - **One click by Face ID:** `handby ask desktop_consent --param x=X --param y=Y --summary "<what the box asks,
+     why>"` (floor tier 2). The relay reads the box under that point and puts on the phone card its own text, the
+     button under the point and the point. After the yes, ONE click is allowed within 60 s, and only if, at click
+     time and in the same call, the same box (owner, window number, title and text) is up and the click is at that
+     point (4 points either way) inside the box (`desktop_consent_used`). Never typing: the person types passwords.
+     No box up, or the point not on it = refused without asking.
+   - **Typing honesty:** after `type` and `key` the front is read again. If another app came to the front or a
+     prompt came up, the answer is `ok: false` "keys may not have arrived" (`desktop_unsure`), so the agent takes
+     a screenshot instead of typing again. A prompt that comes up after a click is told on the phone too.
+   - Ceilings: prompt owners are matched by process name. A Finder sheet that asks for a password inside Finder's
+     own window is not seen (the password box itself is SecurityAgent's, which is). The window read is UNTESTED
+     ON MAC in CI. And this guards Handby's own computer control only: **the agent's own shell can still drive
+     System Events (or post events) itself if its terminal app has Accessibility** in System Settings. Don't give
+     the agent's terminal Accessibility; the P6 helper is the real fix.
 
 Screenshots are saved to `<home>/screens/` and resized so that image pixels equal click points (Retina is 2x).
 The first time, macOS asks for **Screen Recording** and **Accessibility** for the relay's Python.
 
 **Limit:** the same as P4a. The gates hold for an agent that asks first. An agent with full access could post
 input events itself. Preventing that needs the P6 helper.
+
+## Desktop control on Windows (O-0222): `relay/wincontrol.py`
+
+The same `handby control` commands and the same four gates as the Mac (off until the panel turns it on with Face ID,
+Stop halts it, audit, typed text logged as its length). Stdlib ctypes only: SendInput, BitBlt, UI Automation read
+through PowerShell. `cmd` in a key combo means Ctrl. `open APP` takes a name only and matches it against the Start
+menu shortcuts, App Paths, and the Windows folder; never a path or URL. Screenshots cover every monitor; image
+pixel = click pixel (per-monitor DPI aware; `left`/`top` say where the image starts, it can be negative).
+**Screenshots see everything on screen**, password managers and open documents included (the same as the Mac):
+they are saved to `<home>/screens/`, go to the agent, and are deleted after 24 hours.
+
+Refused before any input (everything except `screenshot`):
+1. **Secure prompts, never, not even with Face ID:** the input desktop isn't `Default` (UAC secure desktop, lock
+   screen), `consent.exe` is running, or a credential / logon / lock window is in front. The phone is told once
+   per prompt (a locked PC isn't reported as an admin prompt).
+2. **Allow boxes** (SmartScreen, Windows Security, and known titles such as "Open File - Security Warning" and
+   "Windows Security Alert"): refused, except ONE click on that same box (same window, exe and title) within
+   60 s after `handby ask desktop_consent` (floor tier 2): a plain left click, no `--right` or `--double`. Stop
+   voids that yes. The phone sees the box's title and
+   its text read by UI Automation. A picture of the box is sent first, but it is advisory: it isn't part of the
+   signed card. Never typing into it. A box running as admin can't be asked about. ponytail: a known-names list,
+   not a proof; browser permission bubbles live inside the browser and aren't caught. Ordinary dialogs (Win+R,
+   copy / delete confirmations) are not allow boxes.
+3. **Admin windows:** a click, scroll, type or key aimed at a window above Medium integrity (or one whose level
+   can't be read) is refused with a plain reason, even when the relay itself runs as admin. Windows (UIPI) would
+   drop the input silently anyway. Seen live: with an elevated window in front, Windows even refuses to move the
+   pointer.
+4. **Password fields:** `type` and `key` (any combo: Ctrl+V pastes) are refused when the focused control's UI
+   Automation `IsPassword` is true or can't be read. The saved-card fill calls `wintype` directly and never comes
+   here. **Limits:** terminal password prompts (`runas`, `ssh`, `sudo`) are never `IsPassword`, and Chromium may
+   build its accessibility tree late, so the first check on a page can miss a password box. Each check costs
+   about 1 s.
+5. **The window under the pointer is read twice:** once after the slow checks and once right before the click or
+   scroll is sent. If it changed, nothing is sent. Stop is checked again right before any input.
+6. **Honest typing:** typed in batches of 200 characters. Before each batch, Stop and the window in front are
+   checked: a stop or a change ends the typing and says how many characters were sent. A change after the last
+   batch returns `ok: false`, "some of it may have gone to <exe>". Enter and Tab are sent as real keys.
+
+Not here: admin PowerShell, installs (those stay in the install service). Ctrl+Alt+Del can't be sent.
+**Limit:** the same as P4a. If UAC is set to "never notify", Win+R then Ctrl+Shift+Enter starts an admin program
+with no prompt, and that is the same ceiling an agent with your shell already has.
 
 ## Buying (O-0144): `relay/buy.py`
 
@@ -272,6 +345,14 @@ changes them, and the phone is told.
   on the Mac, and with SendInput on Windows (Chrome, Edge or Brave; not Firefox). The value is never returned to
   the agent and never logged. Each field is filled once per payment. If the check fails after the value was
   taken out (the window changed just before typing), that field is used up and the error says so.
+- **Prompts first (O-0221):** before the field is taken out, the relay checks that no OS security box is up: on
+  the Mac the same check as computer control (and that Python has Accessibility, or typing can't work); on Windows
+  a UAC (`consent.exe`) or Windows Security credential box (`CredentialUIBroker.exe`), where a failed check counts
+  as a box. Refused that way, nothing is used up. While typing, the check runs in the same place as the keys,
+  before every 8 characters: on the Mac inside the typing AppleScript (by process name, plus the front app still
+  the browser), on Windows in-process (the window still in front, and the input desktop is the normal one, not
+  UAC's secure desktop or the lock screen). A box that comes up part way gives "keys may not have arrived"
+  (`card_fill_unsure`), and that field is used up.
 - **Windows ceiling:** the Mac asks the browser for the page's real address. Windows has no such API without
   extra software, so Handby reads the *displayed* address-bar text with UI Automation (`relay/wintype.py`, a
   read-only PowerShell script). It uses only the browser's own address bar under its toolbar, never a text box in
@@ -410,17 +491,37 @@ The window opens on the talk screen once a phone is paired (on the setup screen 
 - the tier for each action (dropdowns; tiers below the floor are disabled);
 - the last 20 audit entries, and whether the hash chain is intact.
 
-## Admin installs (Windows, opt-in: installer `--admin-install`)
+**OS permissions (O-0220).** The macOS permissions the setup page asks for (Accessibility, Screen Recording,
+Automation, folders) apply as soon as they're granted, and the agent, a child of the relay, inherits them. Face ID
+for "Turn on computer control" is Handby's rule, not an OS lock.
+
+## Admin installs (Windows, opt-in: installer `-AdminInstall`)
 
 A LocalSystem install service (`relay/helper/elevate.py`) installs one MSI or winget package per Face ID
 approval. It re-checks everything itself and trusts only the phone keys pinned in its own admin-only dir
 (`phones.json`). Only `handby admin pair` (admin prompt) writes it:
 
-- `--admin-install` pins **no** phone. The helper's list of phones is not trusted, so the installer doesn't offer it.
+- `install.ps1 -AdminInstall` (it passes `--admin-install` to the safety helper's install) pins **no** phone. The helper's list of phones is not trusted, so the installer doesn't offer it.
   After installing, run `handby admin pair` at the PC to enroll your phone. A reinstall starts with no pins (pair
   again) and keeps the install service's audit log.
 - `handby admin pair` adds only the phone you just confirmed, and only if its key still has the fingerprint shown.
 - `handby admin revoke ID` also removes that phone's pin.
+- Turning it off: run the installer again without `-AdminInstall`. It stops and deletes the install service; its
+  audit log stays in its admin-only dir, and turning it on again starts with no pins.
+
+**Using it (the agent).** `handby ask admin_install --param kind=winget --param package_id=<id> --param
+version=<v> --param name=<name> --param publisher=<publisher> --param url=<installer url> --param sha256=<hash>
+--param size=<bytes>` (for an MSI: `kind=msi` and no `version`). It checks the params, asks the phone, and after a
+Face ID yes the helper spends that approval and hands the signed request to the install service, which checks it
+all again before it installs. It then prints `installed <id>` (exit 0) or `NOT installed: <reason>` (exit 1).
+Without the install service it says so and installs nothing.
+
+After the one-time setup (installer `-AdminInstall`, then `handby admin pair`), an approved install shows no UAC
+prompt: the install service runs as LocalSystem with fixed silent commands (`msiexec /qn`, `winget --silent
+--disable-interactivity`). Nothing ever clicks a UAC prompt. If one does come up (Windows' `consent.exe` is running)
+while a Face ID card is waiting or the agent was busy in the last 10 minutes, Handby says on the phone, once per
+prompt: "Your computer is showing an admin prompt that needs someone at the PC; I can't click it", and puts the
+same note in the phone's status line (`relay/uac.py`).
 
 **Limits.**
 - Pinning trusts what you confirm on the PC, and the key fingerprint comes from the helper. Today the phone does
@@ -431,3 +532,115 @@ approval. It re-checks everything itself and trusts only the phone keys pinned i
 - There is no issuer or thumbprint pin, so a certificate from another CA with the same CN also passes.
 - For winget, the manifest for that exact id and version must list the approved publisher, installer URL and
   SHA-256.
+
+## Admin scripts (Windows, opt-in: installer `-AdminInstall -AdminScripts`)
+
+**An approved script can do ANYTHING as SYSTEM.** It can add an admin account, turn off Defender, read every user's
+files and the helper's own dir (the saved card, the LiveKit secret), add its own key to `phones.json` and clear Stop.
+After one bad script the agent can approve itself forever. The only check is you reading the script before Face ID.
+So it is **off by default**, separate from admin installs, and the phone shows the whole script.
+
+**Turning it on.** Only at the PC, as administrator: `install.ps1 -AdminInstall -AdminScripts` (it passes
+`--admin-scripts`, which the helper's installer refuses without `--admin-install`), then `handby admin pair` to enroll
+your phone with the install service. The installer writes `scripts_on` into the install service's admin-only dir; the
+service checks that file on every request, so neither the agent, the panel nor the helper can turn scripts on.
+Turning it off: run the installer again without `-AdminScripts` (the dir is made new, so the file is gone, and the
+pins too: pair again for admin installs). There is no timed expiry yet (PLAN-REVIEW edit 10 asked for one).
+
+**Using it (the agent).** Write the script to a file, then
+`handby ask admin_script --script-file <path.ps1> --param purpose="<one line>"`. The CLI turns CRLF into LF, adds
+`sha256` (of the exact text), says what the phone will show, and asks. After a Face ID yes the helper spends that
+approval and hands the signed request to the install service. It prints `{"rc", "stdout", "stderr", "truncated"}`
+(exit 0 when rc is 0) or `NOT run: <reason>` (exit 1).
+
+**What the phone shows and signs.** The card's line is built only from the script: "Runs as SYSTEM: full control of
+this PC, for good ...", the line count and the SHA-256, plus a WARNING line when the text downloads, decodes or
+evaluates code (`-enc`, `iex`, `Invoke-Expression`, `FromBase64String`, `DownloadString`, `Invoke-WebRequest`,
+`Net.WebClient`, ...). That warning is a hint, not a filter: obfuscation can dodge any list. Below it, the purpose
+(the agent's words) and the **whole script**, monospaced, in a scroll view; Approve stays off until you have scrolled
+to its end. The phone signs `payload + "\napprove-script"` (not `"\napprove"`), so an older app that could clip the
+card can't approve a script.
+
+**What the install service checks** (`relay/helper/elevate.py`, all of it again, trusting nothing the helper sends):
+`scripts_on` present; the helper's state says not stopped; params exactly `{purpose, script, sha256}`, the script at
+most **4000 characters** of printable ASCII (0x20-0x7E) and newlines only (no tabs, CR, bidi, zero-width or look-alike
+characters), the hash its SHA-256; the signed payload is `admin_script` with exactly these params and this card text,
+unexpired, its id unused (persisted BEFORE it runs: one approval = one run); the phone's key pinned by `admin pair`;
+the signature over `"\napprove-script"`. Then it writes the text into a new file (opened "xb") in a fresh dir inside
+its SYSTEM + Administrators dir, re-hashes the file, and runs
+`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <it>` (the absolute System32 path, no shell).
+
+**Limits while it runs.** The process starts suspended inside a kill-on-close Job object. The service checks the
+helper's Stop every second: Stop (or the 10-minute limit) kills the processes it started (PowerShell, its children
+and theirs; rc `stopped` / `timeout`), and any of those still running die when it ends. Work it hands to Windows itself (a service, a scheduled
+task) is not in the job and keeps running. Output: the first 8000 characters each of stdout and stderr go back to the
+agent; the helper's audit log records only their length and the hash, the install service's own audit
+(`audit.jsonl`, admin-only) records the full script text, approval id, phone and exit code.
+
+**A fixed environment.** Only an allowlist is kept from the install service's own environment (`SystemRoot`,
+`windir`, `ComSpec`, `SystemDrive`, the `ProgramFiles` / `CommonProgramFiles` family, `ProgramData`,
+`ALLUSERSPROFILE`, `PUBLIC`, SYSTEM's own `USERPROFILE` / `APPDATA` / `LOCALAPPDATA`, `COMPUTERNAME`, `USERNAME`,
+`USERDOMAIN`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS`, `PATHEXT`); everything else is dropped. Then
+`PATH` = System32, System32\Wbem and the Windows PowerShell 1.0 dir only, `PSModulePath` = Program Files\WindowsPowerShell\Modules + the System32
+modules, and `TEMP` / `TMP` = the SYSTEM-only work dir (deleted after the run). Call any other program by its full
+path. The card's WARNING line also shows when the script runs or imports a file (`& <path>`, `. <path>`,
+`Import-Module <path>`, `Start-Process`) or names a place others can write (`$env:TEMP`, `C:\Users\`,
+`C:\ProgramData\`, `USERPROFILE`): whoever can change that file decides what runs as SYSTEM, not the text you read.
+
+**Runs as SYSTEM, not you.** SYSTEM's registry (HKCU), profile and network identity: per-user installs, user settings
+and your mapped drives don't apply. PowerShell 5.1 under Constrained Language Mode or AppLocker may refuse it; it then
+fails with PowerShell's error in stderr.
+
+## Admin installs (Mac, opt-in: the installer's "Admin installs by Face ID" choice) — UNTESTED ON MAC
+
+Behind a security review: the choice is OFF by default, and nothing here runs unless it is switched on.
+
+The same design as Windows, with a root LaunchDaemon `local.handby.installer` instead of a LocalSystem service. It
+runs `relay/helper/installsvc.py` from the safety helper's root-owned code dir, with python.org's root-owned
+Framework Python. Its own dir is `/var/db/handby-installer` (root only), and its socket is in
+`/var/run/handby-install` (root-owned). It answers only the safety helper's user (`_handby`).
+
+**Turning it on.** In Install Handby.pkg, click Customize and tick "Admin installs by Face ID". From Terminal:
+`sudo installer -pkg "Install Handby.pkg" -target / -applyChoiceChangesXML on.xml`. The macOS password you type for
+the pkg is the one-time approval. That choice only leaves a flag in `/var/db`, which only root can write, so the
+agent can't turn it on. Then enroll your phone once. The service pins **no** phone until you do. Type this into
+Terminal by hand; don't paste it from anywhere the agent can write, and don't use `handby admin pair` for this step:
+
+    cd "/Library/Application Support/Handby/helper" && /usr/bin/sudo \
+        /Library/Frameworks/Python.framework/Versions/3.13/bin/python3 -E -s -m relay.helper.admin pair
+
+The full `/usr/bin/sudo` path matters. A plain `sudo` (or `handby`) goes through your shell's PATH, aliases and
+startup files, and the agent can edit all of those. A fake `sudo` there would get your password. Enter your
+password a second time when sudo asks. Handby never stores your password and never types it.
+Running the pkg again without the choice turns it off: the daemon is booted out, and its audit log stays.
+
+**Using it (the agent).** Use the same command as Windows, with a Mac `kind`. `publisher` is written as Apple writes
+it, `Name (TEAMID)`, so the Team ID is part of what the phone signs:
+
+- `kind=pkg`: a `.pkg`. `pkgutil --check-signature` must show a Developer ID signature whose leaf is exactly
+  `Developer ID Installer: <publisher>`, and `spctl -a -t install` must accept it (notarized). A pkg with
+  relocatable bundles (`<relocate>` in its PackageInfo) is refused. Then `/usr/sbin/installer -pkg <file> -target /`.
+- `kind=app`: a `.dmg` or `.zip` holding exactly one app, called `<name>.app`, with `package_id` set to its bundle
+  id. Handling the download:
+  - A `.dmg` must itself be signed by the approved Team ID; that is checked before root attaches it.
+  - The zip, or the app inside the dmg, is unpacked or copied out by the `nobody` user (`ditto --noacl`), not by root.
+  - The app is then owned by root:wheel. It is refused if anything in it is setuid or setgid, is not a file, folder
+    or link, or carries an ACL.
+
+  The app must pass `codesign --verify --deep --strict`. Its Identifier must equal `package_id`, its TeamIdentifier must equal
+  the Team ID, and its leaf must be `Developer ID Application: <publisher>`. `spctl -a -t execute` must accept it.
+  It is then moved into /Applications, owned by root:wheel. An existing app with that name is replaced only if it
+  has the same bundle id and Team ID.
+- `kind=app_remove` (no `url` / `sha256` / `size`): the one app in /Applications with that bundle id is moved into
+  the service's root-only dir first, then checked there (bundle id and Team ID), then deleted. Any refusal puts it
+  back.
+
+Every install or removal re-checks the phone's signature over the exact params, the pin, and the expiry. It also
+checks that the id is unused, and the id is spent before anything runs. Downloads go into a fresh root-only dir and
+are hashed and sized there. Every request, refused or not, leaves an audit line.
+
+**Limits (as Windows).** Only the publisher (Team ID) is bound for a pkg. An approved pkg runs its own scripts as
+root, and any pkg that publisher signed passes. A pkg could put files outside where it says through relocation; the
+service refuses pkgs that declare relocatable bundles, but it can't see what the pkg's own scripts do. macOS App
+Management may stop the service from replacing or removing
+another developer's app. When it does, the request is refused and the app is left as it was.

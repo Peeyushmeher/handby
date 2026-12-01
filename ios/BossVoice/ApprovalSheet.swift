@@ -6,6 +6,7 @@ struct ApprovalSheet: View {
     let card: ApprovalCard
     @State private var error: String?
     @State private var busy = false
+    @State private var readToEnd = false  // O-0222: set when the end of the card scrolled into view
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -21,20 +22,41 @@ struct ApprovalSheet: View {
                         .accessibilityLabel("\(left) seconds left")
                 }
             }
+            // O-0222: an admin script can be 4000 characters: it scrolls, never cut off (what is signed is shown)
+            ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {  // lazy: the end marker appears only once scrolled to
             if !card.summary.isEmpty {  // a payment: amount, merchant and card in the big line, read before Face ID
                 Text(card.summary).font(card.action.hasPrefix("payment") ? Pebble.display(24, .title2) : Pebble.body(19, .title3))
             }
             if !card.params.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(card.params, id: \.0) { p in
-                        HStack(alignment: .top) {
-                            Text(p.0).foregroundStyle(Pebble.soft).frame(width: 90, alignment: .leading)
-                            Text(p.1).textSelection(.enabled)
-                        }.font(Pebble.body(15, .callout))
+                        if p.0 == "script" {  // O-0222 review M1: one REAL line per row, numbered; a wrapped line
+                            Text(p.0).foregroundStyle(Pebble.soft)  // has no number of its own, so it can't pass as two
+                            ForEach(ApprovalCard.numberedLines(p.1), id: \.0) { n, line in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Text(verbatim: "\(n)").foregroundStyle(Pebble.soft)
+                                        .frame(minWidth: 32, alignment: .trailing)
+                                    Text(verbatim: line.isEmpty ? " " : line).textSelection(.enabled)
+                                }.font(.system(size: 13, design: .monospaced))
+                            }
+                        } else {
+                            HStack(alignment: .top) {
+                                Text(p.0).foregroundStyle(Pebble.soft).frame(width: 90, alignment: .leading)
+                                Text(p.1).textSelection(.enabled)
+                            }.font(Pebble.body(15, .callout))
+                        }
                     }
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Pebble.btn))
+            }
+            Color.clear.frame(height: 1).onAppear { readToEnd = true }
+            }
+            }
+            if card.mustReadToEnd && !readToEnd {
+                Text("Scroll to the end of the script to approve it.")
+                    .font(Pebble.body(14, .callout)).foregroundStyle(Pebble.accent)
             }
             Text("Asked by \(card.pc.isEmpty ? "your computer" : card.pc)."
                  + (card.needsFaceID ? " Approving needs Face ID." : " The picture is in your inbox."))
@@ -51,7 +73,7 @@ struct ApprovalSheet: View {
                       systemImage: card.needsFaceID ? "faceid" : "checkmark")
                     .frame(maxWidth: .infinity).padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent).tint(Pebble.ok).disabled(busy || (card.needsFaceID && center.signer == nil))
+            .buttonStyle(.borderedProminent).tint(Pebble.ok).disabled(busy || (card.needsFaceID && center.signer == nil) || (card.mustReadToEnd && !readToEnd))
             Button(role: .destructive) {
                 Task { await center.deny(card) }
             } label: {

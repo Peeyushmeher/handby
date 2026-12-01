@@ -304,8 +304,12 @@ SHOP = {"hwnd": 7, "exe": "chrome.exe", "url": "https://checkout.smallshop.examp
 class FakeWin:
     """snapshot() returns the next queued snapshot (the last one repeats); type_text records what was typed."""
 
-    def __init__(self, *snaps, typed_out=""):
+    def __init__(self, *snaps, typed_out="", prompts=(False,)):
         self.snaps, self.typed, self.typed_out = list(snaps) or [dict(SHOP)], [], typed_out
+        self.prompts = list(prompts)  # O-0221: UAC / credential box up? (the last one repeats)
+
+    def prompt_up(self):
+        return self.prompts.pop(0) if len(self.prompts) > 1 else self.prompts[0]
 
     def snapshot(self):
         return self.snaps.pop(0) if len(self.snaps) > 1 else self.snaps[0]
@@ -436,15 +440,19 @@ def test_win_sendinput_one_batch_and_short_count(monkeypatch):
         def SendInput(self, n, arr, size):
             self.calls.append((n, [arr[i].u.ki.wScan for i in range(n)], size))
             return n if self.sent is None else self.sent
+    ok = lambda: True  # noqa: E731  the input desktop is the normal one
     u = U32(front=9)
-    assert wintype.type_text(7, TEST_CARD, user32=u) == "refused:another window" and u.calls == []
+    assert wintype.type_text(7, TEST_CARD, user32=u, desktop_ok=ok) == "refused:another window" and u.calls == []
     u = U32(front=7)
-    assert wintype.type_text(7, "12/30", user32=u) == ""
+    assert wintype.type_text(7, "12/30", user32=u, desktop_ok=ok) == ""
     assert len(u.calls) == 1 and u.calls[0][0] == 10  # one batch, 5 chars down + up
     assert u.calls[0][2] == __import__("ctypes").sizeof(wintype.INPUT)
+    u = U32(front=7)
+    assert wintype.type_text(7, TEST_CARD, user32=u, desktop_ok=ok) == ""
+    assert [n for n, _, _ in u.calls] == [16, 16]  # O-0221: chunks of 8 characters, each its own batch
     u = U32(front=7, sent=3)
     with pytest.raises(OSError) as e:
-        wintype.type_text(7, TEST_CARD, user32=u)
+        wintype.type_text(7, TEST_CARD, user32=u, desktop_ok=ok)
     assert TEST_CARD not in str(e.value)
 
 
@@ -506,7 +514,7 @@ def test_mac_script_refuses_a_userinfo_host():
     lines = card.TYPE_ON_SITE.splitlines()
     i = lines.index("set h to text item 3 of u")
     assert lines[i + 1] == 'if h contains "@" then return "refused:" & a'
-    assert lines.index('tell application "System Events" to keystroke v') > i + 1
+    assert lines.index('tell application "System Events" to keystroke (text k thru e of v)') > i + 1
     assert not card.on_site("https://smallshop.example:x@evil.example/", "smallshop.example")
 
 
@@ -525,3 +533,155 @@ def test_mac_typing_keeps_the_value_off_argv_and_keeps_the_userinfo_refusal():
     assert f'set v to "{TEST_CARD}"' in script and "item 2 of argv" not in script
     assert 'if h contains "@" then return "refused:" & a' in script
     assert card.Cards.__init__.__defaults__[-1] is card._run_stdin  # the default typer reads the script from stdin
+
+
+# ---------- O-0221: a security / consent / password prompt up = refuse BEFORE the field is used up ----------
+
+from test_desktop import CLEAR, TCC  # noqa: E402
+
+
+async def mac_paid(tmp_path):
+    c, a, b, s, r, sent = setup(tmp_path)
+    c.add(TEST_CARD, "12/30", "A Tester")
+    k = await phone(a)
+    job = asyncio.create_task(b.pay("9.99", "CAD", "Small Shop", "4242", "Socks", site="smallshop.example"))
+    await answer(a, sent, k)
+    return c, a, s, r, (await job)["payment_id"]
+
+
+@pytest.mark.parametrize("front", [TCC, {**CLEAR, "ax": False}, RuntimeError("osascript exited 1")])
+def test_mac_prompt_or_no_accessibility_refuses_and_uses_nothing_up(tmp_path, front):
+    async def run():
+        c, a, s, r, pid = await mac_paid(tmp_path)
+        r.fronts = [front]
+        reads = []
+        get = s.get_password
+        s.get_password = lambda *k: reads.append(k) or get(*k)
+        out = await c.fill("number", pid)
+        assert out["ok"] is False and "nothing used up" in out["reason"] and r.calls == [] and reads == []
+        r.fronts = [CLEAR]  # the box is gone: the same field still works
+        assert (await c.fill("number", pid)) == {"ok": True, "field": "number", "card": "4242"}
+        assert r.calls[-1][-1] == TEST_CARD
+    asyncio.run(run())
+
+
+def test_mac_prompt_up_while_typing_is_reported_not_as_typed(tmp_path):
+    async def run():
+        c, a, s, r, pid = await mac_paid(tmp_path)
+        r.fronts = [CLEAR, CLEAR, TCC]  # before release, right before typing, after typing
+        out = await c.fill("number", pid)
+        assert out["ok"] is False and "may not have arrived" in out["reason"] and TEST_CARD not in json.dumps(out)
+        assert any(e["event"] == "card_fill_unsure" for e in a.audit.tail(5))
+    asyncio.run(run())
+
+
+def test_p6_mac_prompt_up_refuses_before_the_helper_releases_anything(tmp_path):
+    from test_approvals import make_helper, phone_answers
+
+    async def run():
+        a, h, dev, _, sent = make_helper(tmp_path)
+
+        async def show(path, caption):
+            pass
+        b = buy.Buying(tmp_path, a, show)
+        r = Runner()
+        c = card.Cards(tmp_path, a, b, store=object(), runner=r, platform="darwin", typer=typer(r),
+                       front_url=lambda: ("Safari", "https://shop.example.com/checkout"))
+        c.add(TEST_CARD, "12/30", "Sam Doe")
+        t = asyncio.create_task(b.pay("9.99", "CAD", "Amazon", "4242", "Kleenex", site="shop.example.com"))
+        await phone_answers(a, sent, dev)
+        pid = (await t)["payment_id"]
+        r.fronts = [TCC]
+        out = await c.fill("number", pid)
+        assert not out["ok"] and "nothing used up" in out["reason"]
+        assert not any(m == "card_release" for m, _ in h.calls) and r.calls == []
+        r.fronts = [CLEAR]
+        assert (await c.fill("number", pid))["ok"]  # not used up by the refusal
+    asyncio.run(run())
+
+
+def test_win_uac_or_credential_box_up_refuses_before_the_card_is_read(tmp_path):
+    async def run():
+        w = FakeWin(prompts=(True,))
+        c, a, s, pid = await win_paid(tmp_path, w)
+        reads = []
+        get = s.get_password
+        s.get_password = lambda *k: reads.append(k) or get(*k)
+        out = await c.fill("number", pid)
+        assert out["ok"] is False and "nothing used up" in out["reason"] and w.typed == [] and reads == []
+        w.prompts = [False, True, False]  # gone at the check, up again right before typing
+        out = await c.fill("number", pid)
+        assert out["ok"] is False and w.typed == []
+        w = FakeWin(prompts=(False, False, True))  # came up while typing
+        c, a, s, pid = await win_paid(fresh(tmp_path), w)
+        out = await c.fill("number", pid)
+        assert out["ok"] is False and "may not have arrived" in out["reason"]
+    asyncio.run(run())
+
+
+def test_p6_win_uac_up_refuses_before_the_helper_releases_anything(tmp_path):
+    from test_approvals import make_helper, phone_answers
+
+    async def run():
+        a, h, dev, _, sent = make_helper(tmp_path)
+
+        async def show(path, caption):
+            pass
+        b = buy.Buying(tmp_path, a, show)
+        w = FakeWin(prompts=(True,))
+        c = card.Cards(tmp_path, a, b, store=object(), runner=Runner(), platform="win32", win=w)
+        c.add(TEST_CARD, "12/30", "Sam Doe")
+        t = asyncio.create_task(b.pay("9.99", "CAD", "Shop", "4242", "Pen", site="smallshop.example"))
+        await phone_answers(a, sent, dev)
+        pid = (await t)["payment_id"]
+        assert not (await c.fill("number", pid))["ok"] and not any(m == "card_release" for m, _ in h.calls)
+        w.prompts = [False]
+        assert (await c.fill("number", pid)) == {"ok": True, "field": "number", "card": "4242"}
+    asyncio.run(run())
+
+
+def test_h1_win_checks_the_window_and_the_input_desktop_before_every_chunk():
+    """SEC-REVIEW H1 mirror: a UAC prompt (secure desktop) or another window part way stops the typing there."""
+    from relay import wintype
+
+    class U32:
+        def __init__(self, fronts):
+            self.fronts, self.calls = list(fronts), []
+            self.GetForegroundWindow = lambda: self.fronts.pop(0) if len(self.fronts) > 1 else self.fronts[0]
+
+        def SendInput(self, n, arr, size):
+            self.calls.append(n)
+            return n
+    u = U32([7, 9])
+    assert wintype.type_text(7, TEST_CARD, user32=u, desktop_ok=lambda: True).startswith("unsure:")
+    assert u.calls == [16]  # the first 8 only
+    desk = [True, False]
+    u = U32([7])
+    out = wintype.type_text(7, TEST_CARD, user32=u, desktop_ok=lambda: desk.pop(0))
+    assert out.startswith("unsure:") and u.calls == [16]
+    u = U32([7])
+    assert wintype.type_text(7, "12/30", user32=u, desktop_ok=lambda: False) == "refused:another window"
+    assert u.calls == []
+
+
+def test_h1_mac_card_script_checks_for_a_prompt_before_every_chunk_in_the_same_script():
+    from relay import desktop
+    lines = [ln.strip() for ln in card.TYPE_ON_SITE.splitlines()]
+    loop = lines.index("repeat while k is less than or equal to (length of v)")
+    check = lines.index("if my promptUp() then", loop)
+    front = lines.index("if b is not a then return \"unsure:\" & b", loop)
+    keys = lines.index('tell application "System Events" to keystroke (text k thru e of v)', loop)
+    assert loop < check < front < keys < lines.index("end repeat", loop)
+    assert "keystroke v" not in card.TYPE_ON_SITE  # never the whole value in one go
+    assert [n.lower() for n in card.PROMPT_PROCS] == desktop.RULES["owners"]
+    argv, script = card.type_on_site_cmd("shop.example", TEST_CARD)
+    assert "on promptUp()" in script and '"UserNotificationCenter"' in script
+
+
+def test_mac_card_script_unsure_after_a_chunk_is_reported_not_as_typed(tmp_path):
+    async def run():
+        c, a, s, r, pid = await mac_paid(tmp_path)
+        c.typer = lambda argv, script: "unsure:a security prompt came up"
+        out = await c.fill("number", pid)
+        assert out["ok"] is False and "may not have arrived" in out["reason"] and TEST_CARD not in json.dumps(out)
+    asyncio.run(run())

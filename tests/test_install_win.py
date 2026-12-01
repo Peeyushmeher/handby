@@ -95,16 +95,20 @@ def test_data_dir_locked_while_empty_and_squat_refused(tmp_path):
     good = f"{d} NT AUTHORITY\\SYSTEM:(OI)(CI)(F)\n    NT SERVICE\\HandbyHelper:(OI)(CI)(F)\n\nSuccessfully processed 1 files"
     iw.lock_empty_dir(d, grants, Run(good))  # a reinstall: our own ACL is fine
 
-    class Locked(Run):  # what the elevated admin really sees once our own lock is on: no READ_CONTROL until it owns d
-        def run(self, argv, check=True):
+    class Locked(Run):  # what the elevated admin really sees once our own lock is on (owner SYSTEM, no Admins ACE):
+        def run(self, argv, check=True):  # no READ_CONTROL until it owns d, and never WRITE_OWNER to give it back
             out = super().run(argv, check)
             if argv[0] == "icacls" and len(argv) == 2 and not self.has("takeown"):
                 return 5, f"{d}: Access is denied.\nSuccessfully processed 0 files; Failed processing 1 files"
+            if argv[0] == "icacls" and "/setowner" in argv:  # the real reinstall failure (error 5)
+                if check:
+                    raise RuntimeError("icacls /setowner failed (5): Access is denied.")
+                return 5, "Access is denied."
             return out
     lr = Locked(good)
-    iw.lock_empty_dir(d, grants, lr)  # re-run A.2 was refused here ("already exists with other permissions")
-    assert [x[0] for x in lr.argv] == ["takeown", "icacls", "icacls"]  # take owner, read, give it back to SYSTEM
-    assert "/r" not in lr.argv[0] and lr.argv[2][2:] == ["/setowner", iw.SYSTEM]  # only the dir; DACL untouched
+    iw.lock_empty_dir(d, grants, lr)  # a real reinstall failed here: /setowner SYSTEM, Access is denied
+    assert [x[0] for x in lr.argv] == ["takeown", "icacls"]  # take the owner, read; no give-back
+    assert lr.argv[0][1:] == ["/f", str(d), "/a"]  # Administrators, never the admin's own (agent's) account; not /r
     for bad in (good + "\n    DESKTOP\\sam:(OI)(CI)(F)", good.replace("(OI)(CI)(F)\n", "(I)(OI)(CI)(F)\n", 1),
                 "nothing"):
         with pytest.raises(RuntimeError, match="other permissions"):
@@ -250,6 +254,7 @@ def test_admin_install_service_is_opt_in_and_locked(tmp_path, monkeypatch, opt_i
     made = r.has("sc.exe", "create", "HandbyInstallerTest")
     if not opt_in:
         assert not made and "install_addr" not in host
+        assert r.has("sc.exe", "delete", "HandbyInstallerTest")  # run again without it = admin installs off
         return
     argv = made[0]
     assert argv[argv.index("obj=") + 1] == "LocalSystem"
@@ -302,3 +307,29 @@ def test_a2_install_service_dir_is_always_made_new(tmp_path):
     assert lines[0] == {"event": "installed"} and lines[-1]["event"] == "reinstalled"  # hb-review-2 B2: it stays
     assert (target / "keep.txt").exists() and not list(tmp_path.glob("installer.old-*"))  # never through the junction
     assert r.argv[0][0] == "takeown" and r.has("icacls", "/inheritance:r", str(d))  # old taken; NEW dir locked
+
+
+def test_admin_install_is_an_opt_in_installer_switch(monkeypatch):
+    ps = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    assert "[switch]$AdminInstall" in ps and "if ($AdminInstall) { $hArgs += ' --admin-install' }" in ps
+    assert ps.count("--admin-install") == 1  # only behind the switch: off by default
+    seen = {}
+    monkeypatch.setattr(iw, "install", lambda a: seen.setdefault("a", a) and {"migrated": False})
+    argv = ["--owner-sid", "S-1-5-21-1", "--home", "h", "--source", "s", "--python-zip", "p", "--livekit-zip", "l"]
+    assert iw.main(argv + ["--admin-install"]) == 0 and seen.pop("a").admin_install is True
+    assert iw.main(argv) == 0 and seen.pop("a").admin_install is False
+
+
+def test_a_failed_reinstall_starts_the_old_services_again(monkeypatch):
+    def boom(a, run, client=None):
+        run.run(["sc.exe", "stop", "x"])  # it got as far as stopping them
+        raise RuntimeError("icacls /setowner failed (5)")
+    monkeypatch.setattr(iw, "_install", boom)
+    r = Run()
+    with pytest.raises(RuntimeError, match="setowner"):
+        iw.install(argparse.Namespace(test=True), r)
+    lay = iw.Layout.make(True)
+    assert r.argv[1:] == [["sc.exe", "start", lay.inst_name], ["sc.exe", "start", lay.name]]
+    ok = Run()
+    monkeypatch.setattr(iw, "_install", lambda a, run, client=None: {"migrated": False})
+    assert iw.install(argparse.Namespace(test=True), ok) == {"migrated": False} and ok.argv == []

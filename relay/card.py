@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
-from relay.desktop import _run
+from relay.desktop import _run, box, prompt_words, read_front
 from relay.naming import APP_SLUG
 
 SERVICE = f"{APP_SLUG}-card"
@@ -74,9 +74,37 @@ set AppleScript's text item delimiters to ":"
 set h to text item 1 of h
 set AppleScript's text item delimiters to ""
 if not (h is site or h ends with ("." & site)) then return "refused:" & a
-tell application "System Events" to keystroke v
+set k to 1
+repeat while k is less than or equal to (length of v)
+if my promptUp() then
+if k is 1 then return "refused:a security prompt"
+return "unsure:a security prompt came up"
+end if
+tell application "System Events" to set b to name of first application process whose frontmost is true
+if b is not a then return "unsure:" & b
+set e to k + 7
+if e > (length of v) then set e to length of v
+tell application "System Events" to keystroke (text k thru e of v)
+set k to e + 1
+end repeat
 return ""
-end run"""
+end run
+
+on promptUp()
+tell application "System Events"
+repeat with n in {__PROCS__}
+if exists process (n as text) then
+if (count of windows of process (n as text)) > 0 then return true
+end if
+end repeat
+end tell
+return false
+end promptUp"""
+# O-0221 SEC-REVIEW H1: the prompt check is in the same script as the keystrokes, before every 8 characters. By
+# process name only (AppleScript has no window layers): the owners of relay.desktop.RULES.
+PROMPT_PROCS = ("UserNotificationCenter", "SecurityAgent", "CoreServicesUIAgent", "coreautha",
+                "LocalAuthenticationRemoteService", "universalAccessAuthWarn", "System Settings", "System Preferences")
+TYPE_ON_SITE = TYPE_ON_SITE.replace("__PROCS__", ", ".join(f'"{n}"' for n in PROMPT_PROCS))
 
 
 def _as_text(v: str) -> str:
@@ -165,8 +193,26 @@ class Cards:
             self._win = Win(self.runner)
         return self._win
 
+    async def _prompt_why(self, before_typing: bool = True) -> str:
+        """O-0221: "" = no OS security / consent / password box is up and typing can reach the page. Checked
+        BEFORE a field is released, so a fill that can't type uses nothing up."""
+        if self.platform == "win32":
+            up = await asyncio.to_thread(self.win.prompt_up)
+            return "an admin or Windows Security prompt is up on the PC: it needs someone there" if up else ""
+        try:
+            r = await asyncio.to_thread(read_front, self.runner)
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
+            return "couldn't check for a macOS security prompt (Screen Recording / Accessibility for Python?)"
+        if p := box(r.get("prompt")):
+            return prompt_words(p) + ": it needs someone at the computer"
+        if before_typing and r["front"].get("ax") is False:
+            return "macOS hasn't given Python Accessibility, so it can't type (System Settings > Privacy & Security)"
+        return ""
+
     async def _front(self, site: str) -> tuple[str, str, dict | None]:
         """(refusal or "", what is in front for the audit, the Windows snapshot to compare before typing)."""
+        if why := await self._prompt_why():
+            return f"not typed, nothing used up: {why}", "security prompt", None
         if self.platform == "win32":
             snap = await asyncio.to_thread(self.win.snapshot)
             why = win_refusal(snap, site)
@@ -178,7 +224,16 @@ class Cards:
         return f"the card is typed only into a browser on {site} (https); in front now: {app or 'nothing'}", app, None
 
     async def _type(self, site: str, value: str, snap: dict | None) -> str:
-        """"" = typed, "refused:<what>" = the front window changed. Raises on a typing failure."""
+        """"" = typed, "refused:<what>" = the front window changed or a prompt came up, "unsure:<what>" = a prompt
+        came up while typing (keys may not have arrived). Raises on a typing failure."""
+        out = await self._type_once(site, value, snap)
+        if not out and (why := await self._prompt_why(before_typing=False)):
+            return "unsure:" + why
+        return out
+
+    async def _type_once(self, site: str, value: str, snap: dict | None) -> str:
+        if why := await self._prompt_why(before_typing=False):  # O-0221: never type into / behind a prompt
+            return "refused:" + why
         if self.platform != "win32":
             return (await asyncio.to_thread(self.typer, *type_on_site_cmd(site, value)) or "").strip()  # SEC C2/W3: stdin
         again = await asyncio.to_thread(self.win.snapshot)  # PLAN-REVIEW edit 3: re-read right before typing
@@ -186,6 +241,18 @@ class Cards:
         if win_refusal(again, site) or any((again or {}).get(k) != (snap or {}).get(k) for k in keys):
             return "refused:" + (str((again or {}).get("exe") or "") or "another window")
         return (await asyncio.to_thread(self.win.type_text, again["hwnd"], value) or "").strip()
+
+    def _not_typed(self, out: str, field: str, payment_id: str) -> dict | None:
+        """The answer for a refused / unsure type, None if it was typed."""
+        if out.startswith("unsure:"):
+            self.approvals.audit.write("card_fill_unsure", field=field, payment_id=payment_id)
+            return {"ok": False, "reason": f"keys may not have arrived: {out[7:]}" + USED_UP}
+        if out.startswith("refused:"):  # the front window changed between the first check and typing
+            self.approvals.audit.write("card_fill_refused", field=field, payment_id=payment_id, front=out[8:68])
+            what = out[8:] or "another window"
+            came = "" if "prompt" in what or what.startswith("couldn't") else " came to the front"
+            return {"ok": False, "reason": f"not typed: {what}{came}" + USED_UP}
+        return None
 
     def _typing_failed(self) -> str:
         return ("typing failed (macOS may need Accessibility for Python)" if self.platform == "darwin" else
@@ -282,10 +349,7 @@ class Cards:
             out = await self._type(row["site"], value, snap)
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
             return {"ok": False, "reason": self._typing_failed()}
-        if out.startswith("refused:"):  # the front window changed between the first check and typing
-            self.approvals.audit.write("card_fill_refused", field=field, payment_id=payment_id, front=out[8:68])
-            return {"ok": False, "reason": f"not typed: {out[8:] or 'another window'} came to the front" + USED_UP}
-        return {"ok": True, "field": field, "card": row["card"]}
+        return self._not_typed(out, field, payment_id) or {"ok": True, "field": field, "card": row["card"]}
 
 
     async def _fill_helper(self, field: str, payment_id: str) -> dict:
@@ -312,10 +376,8 @@ class Cards:
             out = await self._type(site, rel["value"], snap)
         except (RuntimeError, OSError, subprocess.TimeoutExpired):
             return {"ok": False, "reason": self._typing_failed()}
-        if out.startswith("refused:"):
-            self.approvals.audit.write("card_fill_refused", field=field, payment_id=payment_id, front=out[8:68])
-            return {"ok": False, "reason": f"not typed: {out[8:] or 'another window'} came to the front" + USED_UP}
-        return {"ok": True, "field": field, "card": rel.get("card", row.get("card", ""))}
+        return self._not_typed(out, field, payment_id) or {"ok": True, "field": field,
+                                                           "card": rel.get("card", row.get("card", ""))}
 
 
 def cli(argv: list[str]) -> int:

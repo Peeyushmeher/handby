@@ -2,12 +2,14 @@
   "claude": {
     "first": ["claude", "-p", "--dangerously-skip-permissions", "--disallowedTools", "AskUserQuestion", "--session-id", "{session}", "--output-format", "stream-json", "--verbose"],
     "next": ["claude", "-p", "--dangerously-skip-permissions", "--disallowedTools", "AskUserQuestion", "--resume", "{session}", "--output-format", "stream-json", "--verbose"],
-    "stdin": true, "capture_reply": false, "events": "claude", "rules_file": "CLAUDE.md", "status": "verified"
+    "stdin": true, "capture_reply": false, "events": "claude", "rules_file": "CLAUDE.md", "status": "verified",
+    "name": "Claude (Claude Code)", "signin": {"status": ["auth", "status"], "login": ["auth", "login"], "account": "your Claude account (Pro or Max)"}
   },
   "codex": {
     "first": ["codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-"],
     "next": ["codex", "exec", "resume", "--last", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "-"],
-    "stdin": true, "capture_reply": true, "rules_file": "AGENTS.md", "status": "verified"
+    "stdin": true, "capture_reply": true, "rules_file": "AGENTS.md", "status": "verified",
+    "name": "ChatGPT (Codex)", "signin": {"status": ["login", "status"], "login": ["login"], "account": "your ChatGPT account"}
   },
   "gemini": {
     "first": ["gemini"],

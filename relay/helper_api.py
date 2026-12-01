@@ -141,10 +141,14 @@ METHODS: dict[str, tuple[tuple[str, ...], dict[str, tuple[Any, bool]]]] = {
     # Changing a FLOOR-3 name or lowering unknown_tier: admin only.
     "policy_set": (_O, {"actions": (D, True), "unknown_tier": (I, False), "approval_id": (S, False)}),
     "desktop_set": (_O, {"enabled": (B, True), "approval_id": (S, False)}),
-    # O-0170 option 2: install via the LocalSystem install service, after a Face ID yes bound to these params
-    "admin_install": (_O, {"package_id": (S, True), "url": (S, True), "sha256": (S, True), "name": (S, True),
-                           "publisher": (S, True), "size": (S, True), "kind": (S, False), "version": (S, False),
+    # O-0170 option 2: install via the LocalSystem install service, after a Face ID yes bound to these params.
+    # O-0224 (macOS, root LaunchDaemon): kind pkg | app | app_remove; app_remove has no url / sha256 / size
+    "admin_install": (_O, {"package_id": (S, True), "url": (S, False), "sha256": (S, False), "name": (S, True),
+                           "publisher": (S, True), "size": (S, False), "kind": (S, False), "version": (S, False),
                            "approval_id": (S, False)}),  # -> {started}; the result arrives as an event     # -> {enabled}
+    # O-0222: run one PowerShell script as SYSTEM via the install service (its own off switch), after a Face ID yes
+    # bound to this exact text + sha256 -> {started}; the result {ok, rc, stdout, stderr, truncated} is an event
+    "admin_script": (_O, {"purpose": (S, True), "script": (S, True), "sha256": (S, True), "approval_id": (S, False)}),
     "caps_get": (_O, {}),                                         # -> {per_order: str|None, per_day: str|None}
     # lowering (incl. None -> a value): owner. Raising (incl. a value -> None): admin.
     "caps_set": (_O, {"per_order": ((S, type(None)), False), "per_day": ((S, type(None)), False)}),

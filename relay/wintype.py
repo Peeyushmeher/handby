@@ -135,26 +135,50 @@ def key_events(text: str) -> list[tuple[int, int]]:
     return out
 
 
-def type_text(hwnd: int, text: str, user32=None) -> str:
-    """"" = typed. "refused:" = another window is in front now. OSError = SendInput typed only part (the error
-    never holds the text)."""
+CHUNK = 8  # characters sent between two checks (O-0221 SEC-REVIEW H1)
+
+
+def input_desktop_ok(user32) -> bool:
+    """False while the input desktop is not the normal one: a UAC prompt (secure desktop) or the lock screen, where
+    keys can't go to the browser. In this process, right before each chunk (no tasklist gap)."""
+    try:
+        user32.OpenInputDesktop.restype = wintypes.HANDLE
+        h = user32.OpenInputDesktop(0, False, 0x0001)  # DESKTOP_READOBJECTS; fails on the secure desktop
+        if not h:
+            return False
+        try:
+            buf, n = ctypes.create_unicode_buffer(256), wintypes.DWORD()
+            ok = user32.GetUserObjectInformationW(wintypes.HANDLE(h), 2, buf, ctypes.sizeof(buf), ctypes.byref(n))
+            return bool(ok) and buf.value.lower() == "default"  # UOI_NAME
+        finally:
+            user32.CloseDesktop(wintypes.HANDLE(h))
+    except (OSError, AttributeError):
+        return False
+
+
+def type_text(hwnd: int, text: str, user32=None, desktop_ok=None) -> str:
+    """"" = typed. "refused:" = another window is in front (or a UAC / lock screen) before anything was typed,
+    "unsure:" = that happened part way. Before EACH chunk of CHUNK characters: the window is still in front and the
+    input desktop is the normal one. OSError = SendInput typed only part (the error never holds the text)."""
     u = user32 or _user32()
     u.GetForegroundWindow.restype = wintypes.HWND
-    if int(u.GetForegroundWindow() or 0) != int(hwnd):
-        return "refused:another window"
-    ev = key_events(text)
-    arr = (INPUT * len(ev))()
-    for i, (unit, flags) in enumerate(ev):
-        arr[i].type = 1  # INPUT_KEYBOARD
-        arr[i].u.ki = KEYBDINPUT(0, unit, flags, 0, 0)
-    sent = u.SendInput(len(ev), arr, ctypes.sizeof(INPUT))  # one batch: not interleaved with other input
-    if sent != len(ev):
-        raise OSError(f"SendInput typed {sent} of {len(ev)} key events")
+    desktop_ok = desktop_ok or (lambda: input_desktop_ok(u))
+    for i in range(0, len(text), CHUNK):
+        if int(u.GetForegroundWindow() or 0) != int(hwnd) or not desktop_ok():
+            return "refused:another window" if i == 0 else "unsure:another window or a Windows prompt came up"
+        ev = key_events(text[i:i + CHUNK])
+        arr = (INPUT * len(ev))()
+        for j, (unit, flags) in enumerate(ev):
+            arr[j].type = 1  # INPUT_KEYBOARD
+            arr[j].u.ki = KEYBDINPUT(0, unit, flags, 0, 0)
+        sent = u.SendInput(len(ev), arr, ctypes.sizeof(INPUT))  # one batch per chunk: not interleaved
+        if sent != len(ev):
+            raise OSError(f"SendInput typed {sent} of {len(ev)} key events")
     return ""
 
 
 class Win:
-    """What card.py calls. Tests swap in a fake with the same two methods."""
+    """What card.py calls. Tests swap in a fake with the same three methods."""
 
     def __init__(self, runner: Callable[[list[str]], str]):
         self.runner = runner
@@ -176,3 +200,8 @@ class Win:
 
     def type_text(self, hwnd: int, text: str) -> str:
         return type_text(hwnd, text)
+
+    def prompt_up(self) -> bool:
+        """O-0221: a UAC / credential box is up (typing would go nowhere or into it)."""
+        from relay.uac import secure_prompt_up
+        return secure_prompt_up()

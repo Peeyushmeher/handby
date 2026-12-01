@@ -13,7 +13,7 @@ own page (named). **inferred** = an estimate or a design that has not been run y
 
 | # | Step | Minutes (inferred) |
 |---|---|---|
-| 1 | Install and log in to one coding agent | 5 |
+| 1 | Have a Claude or ChatGPT account (the installer installs Claude Code or Codex and signs it in) | 5 |
 | 2 | Pick the network: Tailscale on PC and phone, or the same home Wi-Fi | 5 (Tailscale) / 1 (LAN) |
 | 3 | Create a Deepgram account and an API key | 4 |
 | 4 | Install the iPhone app from the TestFlight link | 3 |
@@ -25,13 +25,20 @@ own page (named). **inferred** = an estimate or a design that has not been run y
 
 ### 1. A coding agent
 
-Install **one** agent with its vendor's official instructions and log in under your own account or API key. You
-need it working in a normal terminal first: `claude --version` or `codex --version` must print a version.
+Handby works with **Claude** (Claude Code, a Claude Pro or Max account) **or ChatGPT** (OpenAI's Codex CLI, your
+ChatGPT account). You don't have to install either first: the installer looks at what is on the computer.
+
+- Several installed: it lists them and you pick one (Enter = the first).
+- One installed: it uses that one and says which.
+- None: it asks `1) Claude (Claude Code)  2) ChatGPT (Codex)` (Enter = Claude) and installs it with the vendor's
+  own method: Claude Code with Anthropic's installer (no admin), Codex with `npm install -g @openai/codex` (it asks
+  before installing Node.js LTS with winget if Node.js is missing).
+
+Then a browser window opens for the sign-in (`claude auth login` / `codex login`). `-Agent claude` or
+`-Agent codex` answers the question in advance. To switch later: `handby init --agent codex` (or the setup page).
 
 - Claude Code and Codex CLI are the tested agents (verified on the developer's PC: Claude Code 2.1.329, codex-cli
   0.167.0). Gemini CLI, Aider and OpenCode are experimental. See [agents.md](agents.md).
-- The installer will offer the vendor's own install command if your agent is missing, and asks before it runs
-  anything (inferred).
 
 ### 2. The network
 
@@ -84,6 +91,16 @@ admin). A part that is already there is left alone, and Herdr updates itself aft
 first sight": the hashes matched Herdr's own list on 2026-11-28. If anything fails, the install goes on and prints
 how to install Herdr yourself (https://herdr.dev/download/). `-NoHerdr` skips the question. Handby keeps the agent
 you picked; Herdr is not switched on as Handby's agent.
+
+**Admin installs (opt-in).** A clean install asks "Also let the agent install apps for all users…?" (same
+admin prompt as the safety helper); `install.ps1 -AdminInstall` answers yes, and `-Yes` leaves it off. It sets up the install service, so
+your agent can install one MSI or winget package per Face ID yes on the phone (see
+[approvals](approvals.md#admin-installs-windows-opt-in-installer--admininstall)). It trusts no phone yet: afterwards
+run `handby admin pair` at this PC (one more admin prompt, scan, type yes). That is your pairing too, so skip the
+code in the window. The setup page's **Allow computer control** step checks the safety helper and the install
+service live and shows that command. Already installed? Run the installer again with `-AdminInstall`
+(it reinstalls the safety helper and keeps your settings). To turn admin installs off, run the installer again
+without `-AdminInstall`: it stops and removes the install service (its audit log stays).
 
 **Without questions (scripts, agents).** Any argument `install.ps1` doesn't know goes to `handby init`, so
 this installs with no prompts:

@@ -25,21 +25,36 @@ if [ ! -x "$FPY" ]; then
 fi
 
 EXTRA="$UHOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$UHOME/.npm-global/bin"
+# No AI agent installed yet: ask which one (a .pkg has no terminal). Cancel = Claude, as before.
+AGENT=claude
+if ! launchctl asuser "$UID_" sudo -u "$U" -H /bin/zsh -lc 'export PATH="$PATH:'"$EXTRA"'"; command -v claude || command -v codex' >/dev/null 2>&1; then
+    PICK="$(launchctl asuser "$UID_" sudo -u "$U" osascript -e 'choose from list {"Claude (Claude Code)", "ChatGPT (Codex)"} with title "Handby" with prompt "Which AI do you use?" default items {"Claude (Claude Code)"}' 2>/dev/null)"
+    case "$PICK" in *Codex*) AGENT=codex ;; esac
+fi
 launchctl asuser "$UID_" sudo -u "$U" -H /bin/zsh -lc \
-    'export PATH="$PATH:'"$EXTRA"'"; /bin/bash "$0" --yes --non-interactive --source "$1"' \
-    "$SRC/install.sh" "$SRC"
+    'export PATH="$PATH:'"$EXTRA"'"; /bin/bash "$0" --yes --non-interactive --agent "$2" --source "$1"' \
+    "$SRC/install.sh" "$SRC" "$AGENT"
 RC=$?
 
 # P6 safety helper (UNTESTED ON MAC): root, from this root-owned payload with the root-owned Framework Python, so
 # nothing the user (or the agent) can edit runs as root. relay/helper/install_mac.py makes the _handby user, the
 # LaunchDaemon, the locked data dir, and moves ~/.handby's safety state into it (backup kept).
 HELPER=0
+# O-0224 (UNTESTED ON MAC): the "Admin installs by Face ID" choice (OFF by default) left a root-only flag; only a
+# fresh one counts (a flag from an install that failed before this step must not turn it on next time)
+FLAG="/var/db/handby-admin-install.flag"
+ADMIN=()
+if [ -f "$FLAG" ] && [ ! -L "$FLAG" ] && [ "$(stat -f%u "$FLAG")" = 0 ] &&
+   [ $(( $(date +%s) - $(stat -f%m "$FLAG") )) -lt 3600 ]; then
+    ADMIN=(--admin-install)
+fi
+rm -f "$FLAG"
 if [ "$RC" = 0 ]; then
     eval "$(grep -E '^LK_(NAME|URL|SHA)=' "$SRC/install.sh")"
     T="$(mktemp -d)"
     if curl -fsSL -H 'Authorization: Bearer QQ==' -o "$T/$LK_NAME" "$LK_URL" &&
        "$FPY" -I "$SRC/relay/helper/install_mac.py" --owner "$U" --home "$UHOME/.handby" --source "$SRC" \
-           --livekit-tar "$T/$LK_NAME"; then
+           --livekit-tar "$T/$LK_NAME" "${ADMIN[@]}"; then
         HELPER=1
         # step U: only the user can read their keychain (the saved card, the phone key)
         launchctl asuser "$UID_" sudo -u "$U" -H "$UHOME/Library/Application Support/Handby/.venv/bin/python" \
@@ -76,16 +91,18 @@ if [ -d "$APP" ]; then
 else
     launchctl asuser "$UID_" sudo -u "$U" open "$URL#t=$TOKEN"
 fi
-# O-0135 (UNTESTED ON MAC): Claude Code may have been installed just now, without its browser sign-in (no terminal)
+# O-0135 (UNTESTED ON MAC): the agent may have been installed just now, without its browser sign-in (no terminal)
 SIGNED=0
-launchctl asuser "$UID_" sudo -u "$U" -H /bin/zsh -lc 'export PATH="$HOME/.local/bin:$PATH:'"$EXTRA"'"; claude auth status' \
+CHECK='claude auth status'
+grep -q '"preset": *"codex"' "$UHOME/.handby/config.json" 2>/dev/null && CHECK='codex login status'
+launchctl asuser "$UID_" sudo -u "$U" -H /bin/zsh -lc 'export PATH="$HOME/.local/bin:$PATH:'"$EXTRA"'"; '"$CHECK" \
     >/dev/null 2>&1 && SIGNED=1
 if [ "$RC" = 0 ] && [ "$HELPER" = 0 ]; then
     MSG="Handby works, but its safety helper did not install, so the AI agent could undo its own safety gates. Open this installer again to add it."
 elif [ "$RC" = 0 ] && [ "$SIGNED" = 1 ]; then
-    MSG="Next: scan the code in the Handby window with your iPhone Camera."
+    MSG="Next: in the Handby window, allow each permission under Allow computer control (macOS only lets you do this at the Mac), then scan the code with your iPhone Camera."
 elif [ "$RC" = 0 ]; then
-    MSG="Next: in the Handby window, click Sign in to Claude, then scan the code with your iPhone Camera."
+    MSG="Next: in the Handby window, allow each permission under Allow computer control, click Sign in (Claude or ChatGPT), then scan the code with your iPhone Camera."
 else
     MSG="Handby needs one more thing: the Handby window says what. The full log is on your Desktop."
 fi

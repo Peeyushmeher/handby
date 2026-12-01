@@ -199,7 +199,7 @@ def test_pair_relay_down_exit_2(tmp_path, env):
 def doctor(home, env, capsys, **probes):
     env.setenv("BV_HOME", str(home))
     probes.setdefault("agent_version", lambda exe: "fake 1.0")  # never run the real agent CLI
-    probes.setdefault("agent_run", lambda argv, interactive=False: 0)  # nor its `auth status`
+    probes.setdefault("agent_run", lambda argv, interactive=False, quiet=False: 0)  # nor its `auth status`
     probes.setdefault("network_category", lambda host: None)
     for k, v in probes.items():
         env.setattr(cli, k, v)
@@ -659,10 +659,10 @@ def test_doctor_flags_claude_code_not_signed_in(tmp_path, env, capsys):
     home = tmp_path / "h"
     init(home, "--agent", "claude")
     env.setattr(cli.shutil, "which", lambda exe: "/fake/claude" if exe == "claude" else None)
-    _, out = doctor(home, env, capsys, agent_run=lambda argv, interactive=False: 1 if argv[1:] == ["auth", "status"] else 0)
+    _, out = doctor(home, env, capsys, agent_run=lambda argv, interactive=False, quiet=False: 1 if argv[1:] == ["auth", "status"] else 0)
     assert any(l.startswith("FIX") and "claude auth login" in l for l in out.splitlines()), out
     _, out = doctor(home, env, capsys)
-    assert any(l.startswith("OK") and "Claude Code signed in" in l for l in out.splitlines()), out
+    assert any(l.startswith("OK") and "Claude (Claude Code) signed in" in l for l in out.splitlines()), out
 
 
 def test_helper_installer_runs_with_one_admin_prompt(tmp_path, env, monkeypatch):
@@ -735,3 +735,18 @@ def test_uninstall_purge_clears_the_inprocess_helper_card_from_the_keyring(tmp_p
     assert keyring.get_password(*key)
     assert cli.main(["uninstall", "--purge"]) == 0 and not home.exists()
     assert keyring.get_password(*key) is None, "the helper's card is still in the OS keyring"
+
+
+def test_doctor_flags_codex_not_signed_in(tmp_path, env, capsys):
+    """ChatGPT's Codex: doctor checks `codex login status` (exit 0 = signed in) and names `codex login`."""
+    home = tmp_path / "h"
+    init(home, "--agent", "codex")
+    env.setattr(cli.shutil, "which", lambda exe: "/fake/codex" if exe == "codex" else None)
+    seen = []
+    _, out = doctor(home, env, capsys, agent_run=lambda argv, interactive=False, quiet=False:
+                    seen.append((argv, quiet)) or (1 if argv[1:] == ["login", "status"] else 0))
+    assert (["/fake/codex", "login", "status"], True) in seen
+    assert any(l.startswith("FIX") and "codex login" in l and "ChatGPT (Codex)" in l for l in out.splitlines()), out
+    _, out = doctor(home, env, capsys)
+    assert any(l.startswith("OK") and "ChatGPT (Codex) signed in" in l for l in out.splitlines()), out
+    assert "trust" not in out.lower() or "Claude Code" not in out  # the folder-trust check is Claude Code's only

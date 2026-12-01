@@ -1,0 +1,11 @@
+#!/bin/bash
+# O-0224 (UNTESTED ON MAC): the "Admin installs by Face ID" choice of Install Handby.pkg (OFF by default: Installer's
+# Customize, or `installer -applyChoiceChangesXML`). It installs nothing itself: it only leaves a flag in /var/db,
+# which only root can write, so the agent can't turn this on by itself. The main package's postinstall (it runs
+# after this one) reads the flag, deletes it, and passes --admin-install to the safety helper's install. It never
+# asks for, stores or types the person's password: the Installer's own password prompt is the one-time approval.
+FLAG="/var/db/handby-admin-install.flag"
+rm -f "$FLAG"
+( umask 077; date +%s > "$FLAG" )
+chown root:wheel "$FLAG"
+exit 0

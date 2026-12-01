@@ -26,7 +26,35 @@ plistlib.dump(d, open(f,"wb"))' "$W/component.plist"
 pkgbuild --root "$W/root" --component-plist "$W/component.plist" --scripts "$W/scripts" \
     --identifier local.handby.installer --version "$VERSION" --install-location / "$W/component.pkg"
 PKG="$OUT/Install Handby $VERSION.pkg"
-productbuild --keychain "$KEYCHAIN" --sign "Developer ID Installer" --package "$W/component.pkg" "$PKG"
+# O-0224 (UNTESTED ON MAC): "Admin installs by Face ID", a scripts-only package behind a choice that is OFF by
+# default (Installer > Customize). It runs BEFORE the main package and only leaves a root-only flag in /var/db.
+mkdir -p "$W/admin-scripts"
+cp "$HERE/macpkg/admininstall/postinstall" "$W/admin-scripts/"
+chmod 755 "$W/admin-scripts/postinstall"
+pkgbuild --nopayload --scripts "$W/admin-scripts" --identifier local.handby.admininstall --version "$VERSION" \
+    "$W/admininstall.pkg"
+cat > "$W/dist.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Handby</title>
+  <options customize="allow" require-scripts="false" hostArchitectures="arm64"/>
+  <choices-outline>
+    <line choice="admininstall"/>
+    <line choice="handby"/>
+  </choices-outline>
+  <choice id="handby" title="Handby" enabled="false" selected="true">
+    <pkg-ref id="local.handby.installer"/>
+  </choice>
+  <choice id="admininstall" title="Admin installs by Face ID" start_selected="false"
+          description="Lets your AI install or remove Mac apps as administrator after a Face ID yes on your paired iPhone, for the exact file and publisher shown. After installing, enroll your phone once in Terminal, typing /usr/bin/sudo by hand (see Admin installs in docs/approvals.md). Leave this off unless you want it.">
+    <pkg-ref id="local.handby.admininstall"/>
+  </choice>
+  <pkg-ref id="local.handby.admininstall" version="$VERSION" onConclusion="none">admininstall.pkg</pkg-ref>
+  <pkg-ref id="local.handby.installer" version="$VERSION" onConclusion="none">component.pkg</pkg-ref>
+</installer-gui-script>
+XML
+productbuild --keychain "$KEYCHAIN" --sign "Developer ID Installer" --distribution "$W/dist.xml" \
+    --package-path "$W" "$PKG"
 pkgutil --check-signature "$PKG" | head -3
 if [ "${SKIP_NOTARIZE:-0}" != 1 ]; then
     xcrun notarytool submit "$PKG" --keychain-profile "$PROFILE" --keychain "$KEYCHAIN" --wait

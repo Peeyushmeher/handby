@@ -113,6 +113,7 @@ def load_config(path: Path | None = None) -> Config:
     path = Path(path or os.environ.get("BV_CONFIG") or home_dir() / "config.json")
     data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     kw = _build(Config, data)
+    kw.setdefault("pc_voice", True)  # no key (configs from before talking here existed) = on; an explicit false stays
     kw.setdefault("home", home_dir())
     kw.setdefault("agent", {})
     agent = AgentConfig(**kw["agent"])

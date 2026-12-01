@@ -17,8 +17,11 @@ Each claim is marked **verified**, **sourced** or **inferred**.
 - **Python 3.12, 3.13 or 3.14.** If you have none, the installer offers to install Python 3.13: with
   Homebrew if you have it, otherwise python.org's signed installer (it asks for your password).
   Apple's own `/usr/bin/python3` is 3.9 and is skipped. `numpy 2.5.5` has no 3.11 wheel *(sourced)*.
-- Your coding agent installed and logged in: Claude Code (`npm install -g @anthropic-ai/claude-code`)
-  or Codex (`npm install -g @openai/codex`). The installer prints this hint and installs no agent.
+- A Claude (Pro or Max) or ChatGPT account. The installer looks for Claude Code and Codex: several installed, you
+  pick one; one, it uses it; none, it asks "Claude or ChatGPT (Codex)?" and installs it with the vendor's method
+  (Claude Code: Anthropic's installer; Codex: `npm install -g @openai/codex`, Node.js with Homebrew first if
+  missing). The Mac package asks the same in a dialog. `--agent claude|codex` answers in advance. Then its
+  browser sign-in, or the setup page's **Sign in** button (UNTESTED ON MAC).
 - A Deepgram API key, plus either Tailscale or the same Wi-Fi as your iPhone (see `docs/network.md`).
 
 ## Install
@@ -39,7 +42,8 @@ Each claim is marked **verified**, **sourced** or **inferred**.
    7. runs `handby doctor`;
    8. adds a login item, so Handby starts now and every time you log in (skip this with `--no-autostart`);
    9. opens the **setup page** in your browser (skip with `--no-open`).
-4. On the setup page, point the **iPhone Camera** at the big code and tap the banner. The page shows whether
+4. On the setup page, do **Allow computer control** first (below), then point the **iPhone Camera** at the big
+   code and tap the banner. The page shows whether
    Tailscale, the agent and the phone are OK. You can close Terminal. To open the page again later: `handby pair`
    (or go to `http://127.0.0.1:8787/setup`; it only works on this Mac).
 
@@ -63,6 +67,28 @@ Then restart Handby (below).
   file directly and doesn't need Homebrew);
 - pypi.org and files.pythonhosted.org;
 - only if Python is missing: Homebrew or www.python.org.
+
+### Allow computer control (first sitting, about 5 minutes)
+
+macOS lets only a person at the Mac allow these, so the setup page asks for all of them at the start; nothing pops
+up later in the middle of a task. Each row has a live check that turns green, an **Ask** button that makes macOS
+show its own box (and lists Handby's app in the pane), and **Open settings** for the exact pane:
+
+| Row | What you click | Check |
+|---|---|---|
+| Accessibility (click, type) | Ask, then switch it on (Mac password / Touch ID) | live |
+| Screen & System Audio Recording | Ask, switch it on, then **Restart Handby** (macOS applies it only after a restart) | live |
+| Screenshot test | Test; click **Allow** if macOS asks to "bypass the private window picker" (it asks again about once a month) | this run |
+| Control System Events, and each installed browser | Ask, then **OK** (a browser opens once) | live while it runs |
+| Desktop, Documents, Downloads | Ask, then **OK** for each folder | this run |
+| App Management (optional) | Open settings, **+**, add the same app as under Accessibility | none exists |
+
+Not asked: Full Disk Access (nothing needs it). Allowing these does **not** turn computer control on: that is
+Settings › Permissions › Computer control, with Face ID on your phone. But the permissions work from the moment
+you allow them, and the AI runs as this app, so a misbehaving AI could use them without asking. Still always at the
+Mac: password / Touch ID sheets (a .pkg install, an admin-owned app), keychain "allow access" boxes, a new app the
+agent scripts for the first time, and the monthly screen-picker Allow. *(Written without a Mac: see the checklist in
+the build notes.)* Reopen the step any time: Settings › Allow computer control.
 
 ## Things that are different on a Mac
 

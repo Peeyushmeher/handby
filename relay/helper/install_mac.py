@@ -16,6 +16,10 @@ UNTESTED ON MAC (written on Windows 2026-11-26; plan §7.5 is the real-Mac pass,
   4 the LaunchDaemon plist (UserName/GroupName _handby, KeepAlive, RunAtLoad, fixed env), bootstrap system;
   5 macOS Firewall: allow the helper's Python + livekit-server (when the firewall is on);
   6 wait for `hello` as root, migrate, then give helper.json / .env.livekit back to the owner.
+O-0224, only with --admin-install (the pkg's "Admin installs by Face ID" choice, OFF by default): a ROOT LaunchDaemon
+`local.<slug>.installer` = relay/helper/installsvc.py from the same root-owned code dir, its own fresh root 700 dir
+/var/db/<slug>-installer (phones.json pins: none here, D1; only `sudo ... admin pair` writes them), its socket in
+/var/run/<slug>-install. Without --admin-install it is booted out and its plist deleted (the audit log stays).
 """
 from __future__ import annotations
 
@@ -34,25 +38,31 @@ if not __package__:
 
 from relay.helper.install_win import Runner, copy_verified, shipped_files  # noqa: E402  (platform-neutral bits)
 from relay.helper_api import API, DAEMON_USER, HOST_FILE, LAUNCHD_LABEL, paths  # noqa: E402
-from relay.naming import APP_NAME  # noqa: E402
+from relay.naming import APP_NAME, APP_SLUG  # noqa: E402
 
 FRAMEWORK_PY = Path("/Library/Frameworks/Python.framework/Versions/3.13/bin/python3")
 # = install.sh's LK_SHA (Homebrew's livekit 1.13.11 arm64_sequoia bottle; a test checks they match)
 LK_SHA = "1268330c7264fcc1626f673f5abb8cb1a1691344ac171f1941014c45fe4da214"
 LK_IN_TAR = "livekit/1.13.11/bin/livekit-server"
 PLIST = Path("/Library/LaunchDaemons") / f"{LAUNCHD_LABEL}.plist"
+INST_LABEL = LAUNCHD_LABEL.rsplit(".", 1)[0] + ".installer"
 ID_RANGE = range(200, 400)
 
 
 class Layout:
     def __init__(self, root: Path = Path("/")):
         p = paths("darwin")
-        r = lambda q: root / str(q).lstrip("/")  # noqa: E731  (tests pass a tmp root)
+        r = lambda q: root / str(q).replace("\\", "/").lstrip("/")  # noqa: E731  (tests pass a tmp root)
         self.code, self.data, self.backup = r(p["code"]), r(p["data"]), r(p["backup"])
         self.sock = r(p["addr"])
         self.run_dir = self.sock.parent
         self.plist = r(PLIST)
         self.addr = str(p["addr"])
+        self.inst_plist = r(PLIST.with_name(f"{INST_LABEL}.plist"))
+        self.inst_data = r(str(p["data"]) + "-installer")
+        self.unpack = r(str(p["data"]) + "-unpack")  # = elevate_mac.UNPACK
+        self.inst_sock = f"/var/run/{APP_SLUG}-install/install.sock"
+        self.state = str(p["data"]) + "/state.json"
 
     @property
     def livekit(self) -> Path:
@@ -127,6 +137,37 @@ def plist_dict(lay: Layout) -> dict:
             "StandardErrorPath": str(paths("darwin")["data"]) + "/helper.log"}
 
 
+def inst_plist_dict(lay: Layout, helper_uid: int) -> dict:
+    """Root (no UserName). Every argument fixed here, in a root-owned plist; nothing from the user's home or env."""
+    data = str(paths("darwin")["data"]) + "-installer"
+    return {"Label": INST_LABEL, "ProgramArguments": [str(FRAMEWORK_PY), "-E", "-s", "-m", "relay.helper.installsvc",
+                                                     "--data", data, "--helper-state", lay.state,
+                                                     "--helper-uid", str(helper_uid), "--sock", lay.inst_sock],
+            "WorkingDirectory": str(paths("darwin")["code"]), "RunAtLoad": True, "KeepAlive": True,
+            "EnvironmentVariables": {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+            "StandardOutPath": data + "/installsvc.out", "StandardErrorPath": data + "/installsvc.out"}
+
+
+def admin_install_service(lay: Layout, on: bool, helper_uid: int, run: Runner) -> dict:
+    """O-0224: on = a fresh root-only dir (only spent ids + the audit log carry over: no pins, D1) and the root
+    LaunchDaemon; off = booted out and its plist deleted. Returns the host.json keys to add."""
+    from relay.helper.install_win import fresh_dir
+    run.run(["launchctl", "bootout", f"system/{INST_LABEL}"], check=False)
+    if not on:
+        lay.inst_plist.unlink(missing_ok=True)
+        return {}
+
+    def lock(d: Path) -> None:
+        d.mkdir(mode=0o700)
+        run.run(["chown", "root:wheel", str(d)])
+        run.run(["chmod", "700", str(d)])
+    fresh_dir(lay.inst_data, {}, run, lock=lock)
+    lay.inst_plist.write_bytes(plistlib.dumps(inst_plist_dict(lay, helper_uid)))
+    run.run(["chown", "root:wheel", str(lay.inst_plist)])
+    run.run(["chmod", "644", str(lay.inst_plist)])
+    return {"install_addr": lay.inst_sock, "install_data": str(paths("darwin")["data"]) + "-installer"}
+
+
 def host_config(lay: Layout, cfg, owner: str, owner_uid: int) -> dict:
     import platform
     return {"owner": owner, "owner_sid": None, "owner_uid": owner_uid, "addr": lay.addr, "service_name": LAUNCHD_LABEL,
@@ -160,6 +201,18 @@ def give_back(files: list[Path], owner: str, run: Runner, home: Path | None = No
 
 
 def install(a, run: Runner | None = None, client=None, root: Path = Path("/"), owner_uid: int | None = None) -> dict:
+    """Any failure loads the daemon's plist again (if there is one), so a failed reinstall never leaves voice down."""
+    run = run or Runner()
+    try:
+        return _install(a, run, client, root, owner_uid)
+    except BaseException:
+        for pl in (Layout(root).inst_plist, Layout(root).plist):  # the old install service too, if it was on
+            if pl.exists():
+                run.run(["launchctl", "bootstrap", "system", str(pl)], check=False)
+        raise
+
+
+def _install(a, run: Runner, client=None, root: Path = Path("/"), owner_uid: int | None = None) -> dict:
     from relay import firewall
     from relay.config import load_config
     from relay.helper import migrate
@@ -171,13 +224,16 @@ def install(a, run: Runner | None = None, client=None, root: Path = Path("/"), o
     cfg = load_config(home / "config.json")
     uid = owner_uid if owner_uid is not None else __import__("pwd").getpwnam(a.owner).pw_uid
     run.run(["launchctl", "bootout", f"system/{LAUNCHD_LABEL}"], check=False)
-    ensure_user(run)
+    helper_uid = ensure_user(run)
     install_code(lay, Path(a.source), Path(a.livekit_tar), run)
     # postinstall runs this with the root-owned Framework Python from the root-owned payload (no venv: nothing
     # user-writable runs as root); migrate's writes need cryptography, now in the root-owned site dir
     sys.path.insert(0, str(lay.code / "site"))
-    (lay.code / HOST_FILE).write_text(json.dumps(host_config(lay, cfg, a.owner, uid), indent=1), encoding="utf-8")
     make_dirs(lay, run)
+    conf = host_config(lay, cfg, a.owner, uid)
+    lay.plist.parent.mkdir(parents=True, exist_ok=True)
+    conf.update(admin_install_service(lay, bool(getattr(a, "admin_install", False)), helper_uid, run))
+    (lay.code / HOST_FILE).write_text(json.dumps(conf, indent=1), encoding="utf-8")
     lay.plist.parent.mkdir(parents=True, exist_ok=True)
     lay.plist.write_bytes(plistlib.dumps(plist_dict(lay)))
     run.run(["chown", "root:wheel", str(lay.plist)])
@@ -185,6 +241,8 @@ def install(a, run: Runner | None = None, client=None, root: Path = Path("/"), o
     firewall.mac_add_apps([os.path.realpath(FRAMEWORK_PY), str(FRAMEWORK_PY.parents[1] / "Resources" / "Python.app"
                                                                / "Contents" / "MacOS" / "Python"), str(lay.livekit)])
     stop_user_up(Path(a.source), cfg)
+    if lay.inst_plist.exists():
+        run.run(["launchctl", "bootstrap", "system", str(lay.inst_plist)])
     run.run(["launchctl", "bootstrap", "system", str(lay.plist)])
     if client is None:
         from relay.helper.client import HelperClient
@@ -205,7 +263,9 @@ def remove(a, run: Runner | None = None, root: Path = Path("/")) -> None:
     run = run or Runner()
     lay = Layout(root)
     run.run(["launchctl", "bootout", f"system/{LAUNCHD_LABEL}"], check=False)
+    run.run(["launchctl", "bootout", f"system/{INST_LABEL}"], check=False)  # O-0224, if any
     lay.plist.unlink(missing_ok=True)
+    lay.inst_plist.unlink(missing_ok=True)
     for d in (lay.code, lay.run_dir):
         shutil.rmtree(d, ignore_errors=True)
     run.run(["dscl", ".", "-delete", f"/Users/{DAEMON_USER}"], check=False)
@@ -213,6 +273,8 @@ def remove(a, run: Runner | None = None, root: Path = Path("/")) -> None:
     if a.purge:
         shutil.rmtree(lay.data, ignore_errors=True)
         shutil.rmtree(lay.backup, ignore_errors=True)
+        shutil.rmtree(lay.inst_data, ignore_errors=True)
+        shutil.rmtree(lay.unpack, ignore_errors=True)  # N3
     if a.home:
         (Path(a.home) / "helper.json").unlink(missing_ok=True)
 
@@ -222,7 +284,9 @@ def rollback(a, run: Runner | None = None, root: Path = Path("/")) -> Path:
     run = run or Runner()
     lay = Layout(root)
     run.run(["launchctl", "bootout", f"system/{LAUNCHD_LABEL}"], check=False)
+    run.run(["launchctl", "bootout", f"system/{INST_LABEL}"], check=False)  # O-0224: no helper, no install service
     lay.plist.unlink(missing_ok=True)
+    lay.inst_plist.unlink(missing_ok=True)
     shutil.rmtree(lay.code, ignore_errors=True)
     b = migrate.rollback(Path(a.home), lay.backup)
     give_back([Path(a.home) / r for r in migrate.BACKED_UP], a.owner, run, home=Path(a.home))
@@ -239,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--remove", action="store_true")
     g.add_argument("--rollback", action="store_true")
     ap.add_argument("--purge", action="store_true")
+    ap.add_argument("--admin-install", action="store_true", help="also the root install service (O-0224, off by default)")
     a = ap.parse_args(argv)
     if os.geteuid() != 0:
         print("run as root (the pkg does)", file=sys.stderr)
@@ -254,6 +319,9 @@ def main(argv: list[str] | None = None) -> int:
                 ap.error("install needs --source and --livekit-tar")
             out = install(a)
             print(f"safety helper installed; {out['migrated']}")
+            if a.admin_install:  # D1: it trusts no phone yet
+                print(f"admin installs: now enroll your phone: in Terminal, type by hand: cd \"{paths('darwin')['code']}\" "
+                      f"&& /usr/bin/sudo {FRAMEWORK_PY} -E -s -m relay.helper.admin pair")
         return 0
     except Exception as e:
         print(f"FAILED: {e.__class__.__name__}: {e}", file=sys.stderr)

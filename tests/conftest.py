@@ -9,12 +9,12 @@ def _own_claude_json(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_claude(monkeypatch):
-    """O-0135: /setup/status checks `claude auth status`; tests never run the real Claude Code."""
+    """O-0135: /setup/status checks `claude auth status` / `codex login status`; tests never run the real ones."""
     try:
         from relay import main
     except Exception:  # some tests run without the relay's heavy deps
         return
-    monkeypatch.setattr(main, "_claude_exe", lambda: None)  # P6: kicks go to the helper (a stub in tests)
+    monkeypatch.setattr(main, "_agent_exe", lambda preset: None)  # never the real Claude Code / Codex
     # O-0138 final A2: tests written before the local token keep working; tests/test_security_fixes switches it on
     monkeypatch.setattr(main, "LOCAL_TOKEN_REQUIRED", False)
 

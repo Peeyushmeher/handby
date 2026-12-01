@@ -97,6 +97,9 @@ interrupts the agent is inferred). The phone's Stop button, "stop stop stop" and
 With the `headless` adapter (the default) there is nothing to bring back: the session id is saved in
 `~/.handby/agent-session.json` and the next thing you say carries on from it.
 
+With the `codex` preset, `handby agent start` starts Codex (`codex --dangerously-bypass-approvals-and-sandbox`) in
+the Herdr terminal `handby-agent` instead (no hook, no session file). Bringing it back after a restart is off for Codex: run `handby agent start` again.
+
 With Herdr, run `handby agent start` once. It starts Claude Code in a Herdr terminal named `handby-agent`
 in your agent folder, points the relay at it and adds a small hook to the folder's `.claude/settings.json` so
 Handby always knows the current session (also after `/clear`). After a restart, a sign-out or a Herdr crash, the

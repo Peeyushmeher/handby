@@ -239,10 +239,11 @@ def test_winget_binds_id_version_and_the_manifest_installer_hash(inst):
 def test_cli_says_what_installs_and_refuses_bad_params(monkeypatch, capsys, tmp_path):
     from relay import approvals, config
     monkeypatch.setattr(config, "load_config", lambda *a, **k: type("C", (), {"speak_port": 1, "home": tmp_path})())
-    asked = []
-    monkeypatch.setattr(approvals, "ask", lambda *a: asked.append(a) or {"decision": "approved"})
+    asked, ran = [], []
+    monkeypatch.setattr(approvals, "ask", lambda *a: asked.append(a) or {"decision": "approved", "id": "a1"})
+    monkeypatch.setattr(approvals, "admin_install", lambda home, rid, p: ran.append((rid, p)) or 0)
     argv = ["ask", "admin_install"] + [x for k, v in PARAMS.items() for x in ("--param", f"{k}={v}")]
-    assert approvals.cli(argv) == 0 and asked
+    assert approvals.cli(argv) == 0 and asked and ran == [("a1", PARAMS)]  # the yes is spent on exactly these
     assert "Asking the phone: Install Demo Tool by Example Corp as administrator: from example.com" in \
         capsys.readouterr().err
     asked.clear()
@@ -427,3 +428,55 @@ def test_b1_revoke_drops_the_pin(inst):
     assert json.loads((i.dir / "phones.json").read_text()) == {}
     with pytest.raises(Refused, match="not enrolled"):
         i.handle(signed(c, phone, dev))
+
+
+class _Helper:  # the CLI's helper client, straight onto a real Core as the owner (the agent's role)
+    def __init__(self, c):
+        self.c = c
+
+    def call(self, m, a):
+        return own(self.c, m, a)
+
+
+def test_cli_installs_after_the_yes_and_says_the_result(inst, capsys, tmp_path):
+    from relay import approvals
+    c, phone, dev, i, ran, body, state = inst
+    c.installer = i.handle
+    pid = _approve(c, phone, dev)
+    state.write_text(json.dumps({"devices": c.st["devices"]}), encoding="utf-8")
+    assert approvals.admin_install(tmp_path, pid, PARAMS, helper=_Helper(c)) == 0
+    assert "installed Demo.Tool" in capsys.readouterr().out and len(ran) == 1
+    assert approvals.admin_install(tmp_path, pid, PARAMS, helper=_Helper(c)) == 1  # the yes is used up
+    assert "NOT installed: needs_approval" in capsys.readouterr().out and len(ran) == 1
+
+
+def test_cli_reports_the_install_services_refusal(inst, capsys, tmp_path):
+    from relay import approvals
+    c, phone, dev, i, ran, body, state = inst
+    c.installer = i.handle
+    pid = _approve(c, phone, dev)
+    state.write_text(json.dumps({"devices": c.st["devices"]}), encoding="utf-8")
+    body["b"] = b"not-the-approved-file"
+    assert approvals.admin_install(tmp_path, pid, PARAMS, helper=_Helper(c), wait_s=30) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("NOT installed: ") and "installed Demo" not in out and ran == []
+
+
+def test_cli_takes_only_the_result_of_its_own_approval(capsys, tmp_path):
+    from relay import approvals
+    other = {"kind": "admin_install_done", "ok": True, "package_id": "Demo.Tool", "approval_id": "someone-else"}
+    mine = {"kind": "admin_install_done", "ok": False, "error": "refused: hash", "package_id": "Demo.Tool",
+            "approval_id": "mine"}
+    feed = [{"seq": 1, "events": []}, {"seq": 2, "events": [other]}, {"seq": 3, "events": [mine]}]
+
+    class H:
+        def call(self, m, a):
+            return {"started": True} if m == "admin_install" else feed.pop(0)
+    assert approvals.admin_install(tmp_path, "mine", PARAMS, helper=H()) == 1  # the same package's other install
+    assert "NOT installed: refused: hash" in capsys.readouterr().out          # is not ours
+
+
+def test_cli_without_the_install_service_installs_nothing(capsys, tmp_path):
+    from relay import approvals
+    assert approvals.admin_install(tmp_path, "x", PARAMS) == 1  # in-process mode: no helper service
+    assert "NOT installed" in capsys.readouterr().out

@@ -30,6 +30,7 @@ from typing import Any, Callable
 
 from relay import helper_api as api
 from relay.helper import jwt, store
+from relay.helper.elevate import ADMIN_ACTIONS, CHECKS, Refused, approve_word
 from relay.helper_api import ADMIN, OWNER, HelperError
 
 log = logging.getLogger("relay.helper.core")
@@ -46,17 +47,18 @@ DEFAULT_ACTIONS = {
     "create_account": 1, "start_trial": 1, "cancel_subscription": 1,
     "confirm_item": 1, "phone_call": 1, "install_user_app": 1, "edit_outside_git": 1, "fill_form_no_submit": 1,
     "sign_in_existing_session": 1,
-    "admin_install": 2, "credential_fill": 2, "payment_under_cap": 2,
+    "admin_install": 2, "admin_script": 2, "credential_fill": 2, "payment_under_cap": 2,
     "payment": 2, "bulk_delete": 2, "money_transfer": 2, "desktop_control_on": 2, "pair_new_device": 2,
-    "resume_agent": 2, "lower_approval_tiers": 2, "remove_phone": 2,
+    "desktop_consent": 2, "resume_agent": 2, "lower_approval_tiers": 2, "remove_phone": 2,
     "delete_outside_workspace": 2, "change_account_settings": 2, "otp_autofill": 2,
     "raise_caps": 3, "change_tiers": 3, "enable_admin_helper": 3, "enable_desktop_control": 3,
     "reset_primary_email": 3, "export_vault": 3, "crypto_or_wire_transfer": 3, "disable_audit_log": 3,
 }
 FLOOR = {k: 3 for k, v in DEFAULT_ACTIONS.items() if v == 3}
 FLOOR.update({k: 2 for k in ("payment", "payment_under_cap", "credential_fill", "bulk_delete", "money_transfer",
-                             "desktop_control_on", "pair_new_device", "resume_agent", "lower_approval_tiers",
-                             "remove_phone")})
+                             "desktop_control_on", "pair_new_device", "desktop_consent", "resume_agent",
+                             "lower_approval_tiers", "remove_phone",
+                             "admin_script")})  # PLAN-REVIEW edit 15 (admin_script)
 FLOOR.update({k: 1 for k in ("create_account", "start_trial", "cancel_subscription")})
 HALT_OK = {"resume_agent", "remove_phone"}
 # review S5: the Face ID reason / notification of a gate is the helper's text, never the caller's (the agent's)
@@ -209,8 +211,9 @@ def _money(s, what: str) -> Decimal:
     return d.quantize(Decimal("0.01"))
 
 
-def _clean_params(params: dict) -> dict:
-    return {str(k)[:64]: str(v)[:500] for k, v in list(params.items())[:20]}
+def _clean_params(params: dict, action: str = "") -> dict:  # an admin_script over its cap is refused by its check
+    long = action == "admin_script"
+    return {str(k)[:64]: str(v)[:4096 if long and k == "script" else 500] for k, v in list(params.items())[:20]}
 
 
 def _valid_key(key_id, pub) -> bool:
@@ -610,13 +613,13 @@ class Core:
     def _create(self, action: str, params: dict, summary: str, timeout_s, kind: str = "plain") -> dict:
         if not ACTION_RE.match(action):
             raise HelperError("bad_request", "action must match [a-z0-9_.-]{1,64}")
-        params, summary = _clean_params(params), GATE_SUMMARY.get(action, str(summary)[:300])
-        if action == "admin_install":  # O-0170: the Face ID card says exactly what installs, never agent text
-            from relay.helper.elevate import Refused, summary as install_summary, validate
+        params, summary = _clean_params(params, action), GATE_SUMMARY.get(action, str(summary)[:300])
+        if action in ADMIN_ACTIONS:  # O-0170/O-0222: the card says exactly what runs; refused, never cut
+            check, card, _ = CHECKS[action]
             try:
-                summary = install_summary(validate(params))
+                summary = card(check(params))
             except Refused as e:
-                raise HelperError("bad_request", f"admin_install: {e}") from None
+                raise HelperError("bad_request", f"{action}: {e}") from None
         tier = tier_of(self.st["policy"], action)
         rid = secrets.token_hex(8)
         a = {"id": rid, "action": action, "tier": tier, "params": params, "summary": summary, "kind": kind,
@@ -672,7 +675,7 @@ class Core:
         key = self._signing_key(d)
         try:
             ok = (bool(key) and via == "phone" and key_id == key["key_id"] and self.verifier.verify(
-                base64.b64decode(key["pub"]), signed_message(a["payload"], "approve"),
+                base64.b64decode(key["pub"]), signed_message(a["payload"], approve_word(a["action"])),
                 base64.b64decode(sig, validate=True)))
         except Exception:
             ok = False
@@ -686,7 +689,7 @@ class Core:
                 self._decide(a, "denied", "cap", reason=why)
                 return {"id": id, "decision": "denied", "by": "cap"}
         by = f"phone:{device_id}:{key['key_id']}"
-        if a["action"] == "admin_install":  # the install service re-verifies this exact signature itself
+        if a["action"] in ADMIN_ACTIONS:  # the install service re-verifies this exact signature itself
             a.update(sig=sig, device=device_id)
         self._decide(a, "approved", by, verified=True)
         return {"id": id, "decision": "approved", "by": by}
@@ -763,14 +766,16 @@ class Core:
         self._event("policy_changed")
         return self.m_policy_get()
 
-    def m_admin_install(self, package_id: str, url: str, sha256: str, name: str, publisher: str, size: str,
-                        kind: str = "msi", version: str | None = None, approval_id: str | None = None):
+    def m_admin_install(self, package_id: str, name: str, publisher: str, url: str | None = None,
+                        sha256: str | None = None, size: str | None = None, kind: str = "msi",
+                        version: str | None = None, approval_id: str | None = None):
         """Spend the Face ID proof bound to exactly these params, then hand the SIGNED payload to the install service
         (which re-checks it all). Off the lock: a long install never blocks Stop."""
         if self.installer is None:
             raise HelperError("denied", "the install service is not set up on this PC")
-        params = {"package_id": package_id, "url": url, "sha256": sha256, "kind": kind, "name": name,
-                  "publisher": publisher, "size": size, **({"version": version} if version is not None else {})}
+        params = {k: v for k, v in (("package_id", package_id), ("url", url), ("sha256", sha256), ("kind", kind),
+                                    ("name", name), ("publisher", publisher), ("size", size), ("version", version))
+                  if v is not None}  # absent stays absent: the signed params must match exactly
         a = self._proven(approval_id, "admin_install", params)
         if a["params"] != params:
             raise HelperError("needs_approval", "the approval was for a different install")
@@ -782,12 +787,39 @@ class Core:
                 r = {"ok": True, **self.installer(req)}
             except Exception as e:  # noqa: BLE001  (the service's refusal text, shown to the person)
                 r = {"ok": False, "error": str(e)[:300]}
-            r["package_id"] = package_id  # ours, not whatever the service echoed
+            r["package_id"], r["approval_id"] = package_id, a["id"]  # ours, not whatever the service echoed
             with self.lock:
                 self.audit.write("admin_install_done", **r)
                 self._event("admin_install_done", **r)
         threading.Thread(target=go, name="admin-install", daemon=True).start()
         return {"started": True, "package_id": package_id}
+
+    def m_admin_script(self, purpose: str, script: str, sha256: str, approval_id: str | None = None):
+        """O-0222: spend the Face ID proof bound to exactly this script text, then hand the SIGNED payload to the
+        install service (which re-checks it all, and its own off switch). Off the lock, like m_admin_install. The
+        output goes back to the agent in the event; the audit log keeps only its length."""
+        if self.installer is None:
+            raise HelperError("denied", "the install service is not set up on this PC")
+        params = {"purpose": purpose, "script": script, "sha256": sha256}
+        a = self._proven(approval_id, "admin_script", params)
+        if a["params"] != params:
+            raise HelperError("needs_approval", "the approval was for a different script")
+        req = {"action": "admin_script", "payload": a["payload"], "sig": a.get("sig", ""),
+               "device_id": a.get("device", ""), "params": params}
+        self.audit.write("admin_script_started", sha256=sha256, purpose=purpose, approval_id=a["id"])
+
+        def go():
+            try:
+                r = {"ok": True, **self.installer(req)}
+            except Exception as e:  # noqa: BLE001  (the service's refusal text, shown to the person)
+                r = {"ok": False, "error": str(e)[:300]}
+            r["sha256"], r["approval_id"] = sha256, a["id"]  # ours, not whatever the service echoed
+            with self.lock:
+                self.audit.write("admin_script_done", **{k: (len(v) if k in ("stdout", "stderr") else v)
+                                                         for k, v in r.items()})
+                self._event("admin_script_done", **r)
+        threading.Thread(target=go, name="admin-script", daemon=True).start()
+        return {"started": True, "sha256": sha256}
 
     def m_desktop_set(self, enabled: bool, approval_id: str | None = None):
         if enabled and not self.st["desktop_enabled"]:

@@ -20,11 +20,13 @@
 #      iPhone camera, status) unless --no-open.
 # Contacts only: github.com (+ its download host), ghcr.io (+ pkg-containers.githubusercontent.com:
 # livekit-server, Homebrew's bottle), pypi.org / files.pythonhosted.org, and, only if Python is missing,
-# Homebrew or www.python.org. --offline contacts nothing and takes every file from --source and
+# Homebrew or www.python.org, and claude.ai (Claude Code) or npmjs.org (+ Homebrew's Node.js: Codex) if no
+# AI agent is installed. --offline contacts nothing and takes every file from --source and
 # --downloads.
 #
 # Options: --prefix DIR --home DIR --source DIR --downloads DIR --offline --no-autostart --no-firewall
-#          --no-path --no-open --yes (answer yes to every question; for CI). Anything else goes to `handby init`
+#          --no-path --no-open --yes (answer yes to every question; for CI) --agent claude|codex (which AI:
+#          Claude Code or ChatGPT's Codex; else it uses what is installed, or asks). Anything else goes to `handby init`
 #          (e.g. --non-interactive --network lan).
 # Written for macOS's /bin/bash 3.2: no bash 4 features (no associative arrays, no ${x,,}, no mapfile).
 set -euo pipefail
@@ -54,7 +56,7 @@ PREFIX="$HOME/Library/Application Support/$APP_NAME"
 HOME_DIR="$HOME/.$APP_SLUG"
 SOURCE=''
 DOWNLOADS="${TMPDIR:-/tmp}/$APP_SLUG-downloads"
-OFFLINE=0; NO_AUTOSTART=0; NO_FIREWALL=0; NO_PATH=0; NO_OPEN=0; YES=0
+OFFLINE=0; NO_AUTOSTART=0; NO_FIREWALL=0; NO_PATH=0; NO_OPEN=0; YES=0; AGENT=''
 INIT_ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -68,6 +70,7 @@ while [ $# -gt 0 ]; do
         --no-path) NO_PATH=1 ;;
         --no-open) NO_OPEN=1 ;;
         --yes) YES=1 ;;
+        --agent) AGENT="$2"; shift ;;
         *) INIT_ARGS+=("$1") ;;
     esac
     shift
@@ -230,17 +233,21 @@ mkdir -p "$HOME_DIR/models"
 cmp -s "$MODEL_FILE" "$HOME_DIR/models/$MODEL_NAME" 2>/dev/null || cp -f "$MODEL_FILE" "$HOME_DIR/models/$MODEL_NAME"
 cmp -s "$VOICES_FILE" "$HOME_DIR/models/$VOICES_NAME" 2>/dev/null || cp -f "$VOICES_FILE" "$HOME_DIR/models/$VOICES_NAME"
 
-# 4b. an AI agent, signed in (O-0135; UNTESTED ON MAC): Claude Code via Anthropic's official installer if none is
-#     installed (--yes agrees; the pkg passes it), then its browser sign-in when someone is at a terminal. With no
-#     terminal (the pkg) the setup page's "Sign in to Claude" button does it. Not fatal.
+# 4b. an AI agent, signed in (O-0135; UNTESTED ON MAC): several installed -> pick one; one -> that one; none -> asks
+#     "Claude or ChatGPT (Codex)?" (--agent claude|codex answers; Enter = Claude) and installs it with its vendor's
+#     method (Codex: npm, Node.js via Homebrew first if missing), then its browser sign-in when someone is at a
+#     terminal. With no terminal (the pkg) the setup page's "Sign in" button does it. Not fatal.
 CLI="$PREFIX/bin/$APP_SLUG.py"
 if [ "$OFFLINE" = 1 ]; then
     say "offline: skipping the AI agent check"
 else
-    SA_ARGS=(setup-agent)
+    SA_ARGS=(setup-agent --home "$HOME_DIR")
     [ "$YES" = 1 ] && SA_ARGS+=(--yes)
+    [ -n "$AGENT" ] && SA_ARGS+=(--agent "$AGENT")
     "$VPY" "$CLI" "${SA_ARGS[@]}" || say "the AI agent step is not finished; the setup page shows what is left"
     export PATH="$HOME/.local/bin:$PATH"  # the native installer's folder: found by init, doctor and the relay
+    NPM_PREFIX="$(npm prefix -g 2>/dev/null || true)"  # Codex lives in npm's global bin
+    [ -n "$NPM_PREFIX" ] && export PATH="$PATH:$NPM_PREFIX/bin"
 fi
 
 # 4c. Herdr (recommended, O-0168; NOT RUN ON A MAC): only the one-line install is shown. Herdr's Mac core is a signed
@@ -299,12 +306,13 @@ if [ "$NO_AUTOSTART" = 0 ]; then
     "$VPY" -c 'import sys; sys.path.insert(0, sys.argv[1]); from relay import autostart; from relay.config import load_config; autostart.install(load_config(sys.argv[2]))' "$PREFIX" "$CFG_FILE" ||
         problem 'could not add the login item; starting it for now'
     say "$APP_NAME is starting now and at every login (log: $HOME_DIR/up.log)"
-    # 9. the setup page: big QR for the iPhone camera + status; no terminal needed from here on
+    # 9. the setup page: O-0220 its first step is "Allow computer control" (the macOS permissions, each with a
+    #    live check and an Ask button), then the big QR for the iPhone camera; no terminal needed from here on
     if [ "$NO_OPEN" = 0 ]; then  # a Desktop icon that opens the control panel later
         "$VPY" -c 'import sys; sys.path.insert(0, sys.argv[1]); from relay import setup; from relay.config import load_config; print("Desktop icon:", setup.desktop_shortcut(load_config(sys.argv[2])))' "$PREFIX" "$CFG_FILE" || true
     fi
     if [ "$NO_OPEN" = 0 ] && "$VPY" "$CLI" pair --wait 90; then
-        say "Done. Scan the code on the page that just opened with your iPhone camera. You can close this window."
+        say "Done. On the page that just opened: first allow each permission under \"Allow computer control\", then scan the code with your iPhone camera. You can close this window."
         exit 0
     fi
     # O-0135: the setup page must come up even if the login item did not start it
@@ -312,7 +320,7 @@ if [ "$NO_AUTOSTART" = 0 ]; then
         problem "$APP_NAME did not start by itself; starting it now"
         nohup "$VPY" "$CLI" up >>"$HOME_DIR/up.log" 2>&1 &
         if "$VPY" "$CLI" pair --wait 60; then
-            say "Done. Scan the code on the page that just opened with your iPhone camera."
+            say "Done. On the page that just opened: first allow each permission under \"Allow computer control\", then scan the code with your iPhone camera."
             exit 0
         fi
         problem "the setup page did not come up (why: $HOME_DIR/up.log)"

@@ -177,32 +177,35 @@ def lock_empty_dir(d: Path, grants: dict[str, str], run: Runner) -> None:
     if d.exists():
         from relay.helper.migrate import _linky
         # Our own lock leaves admin no READ_CONTROL (owner SYSTEM, no Admins ACE): `icacls <d>` is "Access is denied"
-        # and every reinstall was refused. Take the owner (only the dir, not /r: the DACL is untouched), read, give back.
+        # and every reinstall was refused. Take the owner (only the dir, not /r: the DACL is untouched) and read it.
+        # /a: the owner is BUILTIN\Administrators, never this admin's own account: the agent runs as that account
+        # (unelevated) and an owner may rewrite the DACL; Administrators is deny-only in an unelevated token.
+        # No give-back to SYSTEM: that needs WRITE_OWNER, which our lock never grants (it failed with error 5 on a
+        # real reinstall and left the helper stopped). An elevated admin could take the dir anyway.
         if not _linky(d):
-            run.run(["takeown", "/f", str(d)], check=False)
+            run.run(["takeown", "/f", str(d), "/a"], check=False)
         _, out = run.run(["icacls", str(d)], check=False)
         if _linky(d) or not acl_ok(out, d, set(grants.values())):
             raise RuntimeError(f"{d} already exists with other permissions (made by someone else?): "
                                "remove it as administrator, then run the installer again")
-        run.run(["icacls", str(d), "/setowner", SYSTEM])
         return
     d.mkdir(parents=True)
     run.run(["icacls", str(d), "/setowner", SYSTEM])
     run.run(["icacls", str(d), "/inheritance:r", "/grant:r", *[f"{g}:(OI)(CI)F" for g in grants]])
 
 
-def fresh_dir(d: Path, grants: dict[str, str], run: Runner) -> None:
+def fresh_dir(d: Path, grants: dict[str, str], run: Runner, lock=None) -> None:
     """O-0186 A2: the install service's dir is ALWAYS made new here: an existing one (ours or one the agent made first
     in ProgramData, with planted files carrying their own ACLs) is moved aside and deleted (rmtree never follows a
     junction), then a new empty dir is locked. Only the spent approval ids carry over (adding ids only refuses more),
     and the audit log (hb-review-2 B2: the record of past SYSTEM installs; a boundary line marks the reinstall, and
-    lines before it are only as trustworthy as the old dir was)."""
+    lines before it are only as trustworthy as the old dir was). lock(d): macOS makes the new dir itself (root 700)."""
     from relay.helper.migrate import _linky
     used: list[str] = []
     audit = b""
     if d.exists() or _linky(d):
-        if not _linky(d):  # a dir made first may carry an ACL without Admins: take it (only the dir) to move it
-            run.run(["takeown", "/f", str(d)], check=False)
+        if not _linky(d) and lock is None:  # a dir made first may carry an ACL without Admins: take it to move it
+            run.run(["takeown", "/f", str(d), "/a"], check=False)
             run.run(["icacls", str(d), "/grant", f"{ADMINS}:F"], check=False)
         uf, af = d / "used.json", d / "audit.jsonl"
         if not _linky(d) and not _linky(uf):
@@ -218,7 +221,7 @@ def fresh_dir(d: Path, grants: dict[str, str], run: Runner) -> None:
         old = d.with_name(f"{d.name}.old-{time.time_ns()}")
         os.rename(d, old)  # renames a link itself, never its target
         shutil.rmtree(old, ignore_errors=True)  # ponytail: a leftover it can't delete is harmless (nothing uses it)
-    lock_empty_dir(d, grants, run)
+    lock(d) if lock else lock_empty_dir(d, grants, run)
     if used:
         (d / "used.json").write_text(json.dumps(sorted(set(used))), encoding="utf-8")
     if audit:
@@ -317,6 +320,18 @@ def _stop_user_up(source: Path, cfg) -> None:
 
 
 def install(a, run: Runner | None = None, client=None) -> dict:
+    """Any failure starts the services that were there again, so a failed reinstall never leaves voice down."""
+    run = run or Runner()
+    try:
+        return _install(a, run, client)
+    except BaseException:
+        lay = Layout.make(a.test)
+        for name in (lay.inst_name, lay.name):  # rc 1060 (not there) / 1056 (running) are fine
+            run.run(["sc.exe", "start", name], check=False)
+        raise
+
+
+def _install(a, run: Runner, client=None) -> dict:
     from relay import firewall
     from relay.config import load_config
     from relay.helper import migrate
@@ -339,7 +354,13 @@ def install(a, run: Runner | None = None, client=None) -> dict:
         stop_service(Layout(lay.inst_name, lay.code, lay.inst_data, lay.backup, lay.inst_addr), run)
         fresh_dir(lay.inst_data, {SYSTEM: SYSTEM_NAME, ADMINS: r"BUILTIN\Administrators"}, run)
         create_install_service(lay, run)
+        if getattr(a, "admin_scripts", False):  # O-0222: its own switch, a file only this elevated step writes
+            from relay.helper.elevate import SCRIPTS_ON
+            (lay.inst_data / SCRIPTS_ON).write_text("on\n", encoding="utf-8")
         conf["install_addr"], conf["install_data"] = lay.inst_addr, str(lay.inst_data)
+    else:  # run again without --admin-install = admin installs off. The audit log stays; re-enabling drops the pins
+        stop_service(Layout(lay.inst_name, lay.code, lay.inst_data, lay.backup, lay.inst_addr), run)
+        run.run(["sc.exe", "delete", lay.inst_name], check=False)
     (lay.code / HOST_FILE).write_text(json.dumps(conf, indent=1), encoding="utf-8")
     firewall.add_helper_rules(cfg, str(lay.python), str(lay.livekit))
     if not a.test:
@@ -424,8 +445,12 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--rollback", action="store_true")
     ap.add_argument("--purge", action="store_true")
     ap.add_argument("--admin-install", action="store_true", help="also the LocalSystem install service (O-0170)")
+    ap.add_argument("--admin-scripts", action="store_true",
+                    help="(with --admin-install) let the install service run Face-ID-approved scripts as SYSTEM")
     ap.add_argument("--log")
     a = ap.parse_args(argv)
+    if a.admin_scripts and not a.admin_install:
+        ap.error("--admin-scripts needs --admin-install")
     try:
         if a.remove:
             remove(a)
@@ -438,7 +463,8 @@ def main(argv: list[str] | None = None) -> int:
             out = install(a)
             msg = "safety helper installed" + ("" if not out["migrated"] else f"; moved: {out['migrated']}")
             if a.admin_install:  # D1: it trusts no phone yet; `admin pair` enrolls the one the person confirms
-                msg += "; admin installs: now run `handby admin pair` at this PC to enroll your phone"
+                msg += f"; admin installs: now run `{APP_SLUG} admin pair` at this PC to enroll your phone"
+                msg += "; admin scripts: ON (each runs as SYSTEM after Face ID)" if a.admin_scripts else ""
         rc = 0
     except Exception as e:  # the elevated window closes: the log is how the installer learns what happened
         msg, rc = f"FAILED: {e.__class__.__name__}: {e}", 1

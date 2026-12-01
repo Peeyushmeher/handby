@@ -6,8 +6,10 @@ What it does, in order (it stops at the first error):
   1. Finds Python 3.12+ (installs Python 3.13 with winget if missing; asks first).
   2. Checks the SHA-256 of every download (livekit-server, Kokoro voice models) before installing anything.
   3. Copies the program into -Prefix (default %LOCALAPPDATA%\Handby) and makes a .venv with requirements.txt.
-     3b. No AI agent installed? Installs Claude Code with Anthropic's official installer (asks first; no admin),
-         then opens its browser sign-in.
+     3b. The AI agent: several installed -> pick one; one -> that one; none -> asks "1) Claude (Claude Code)
+         2) ChatGPT (Codex)" (-Agent claude|codex answers it; Enter = Claude) and installs it with its vendor's own
+         method (Claude Code: Anthropic's installer, no admin; Codex: npm install -g @openai/codex, Node.js LTS via
+         winget first if missing, asks first). Then its browser sign-in.
      3c. Herdr (recommended): the Herdr app + herdr-core (hc), pinned + SHA-256-checked from releases.herdr.dev,
          signature checked; asks first (-Yes agrees, -NoHerdr skips). Never stops the install: if it fails it
          prints how to install Herdr yourself. Herdr updates itself after that.
@@ -17,17 +19,24 @@ What it does, in order (it stops at the first error):
       the phone keys, approvals, Stop, the saved card and the LiveKit secret where the AI agent can't reach them.
       One admin (UAC) prompt; it also adds the firewall rules for the helper's programs and moves an existing
       install's state into it (backup kept). Declined: Handby still works, but the agent could undo the gates.
+      -AdminInstall also adds the install service, so the agent can install one MSI or winget package per Face ID
+      yes (docs/approvals.md "Admin installs"). Opt-in: a clean install asks for it (same admin prompt); -Yes
+      does NOT turn it on, and a reinstall adds it only with -AdminInstall. It trusts no phone yet: afterwards run `handby admin pair` at this
+      PC (it pairs your phone too). To add it to an existing install, run the installer again with -AdminInstall.
+      -AdminScripts (off by default, needs -AdminInstall) also lets the agent run one PowerShell script as SYSTEM per
+      Face ID yes; the phone shows the whole script. Run the installer again without it to turn scripts off.
   5. LAN mode without the helper: adds Windows Firewall rules, Private profile + local subnet only (admin prompt).
   6. Adds a logon task for this user only (no admin) unless -NoAutostart.
   7. Runs `handby doctor`.
   8. Adds the Handby app (tray icon, Start menu, Desktop, starts at logon), starts Handby and opens the app's window
      (QR code for the iPhone camera) unless -NoOpen.
 Contacts only: github.com (+ its download host), pypi.org / files.pythonhosted.org, winget's sources if Python
-is missing, and claude.ai (Claude Code's installer) if no agent is installed. -Offline contacts nothing
-and takes every file from -Source and -Downloads.
+is missing, and claude.ai (Claude Code's installer) or npmjs.org + winget (Codex, Node.js) if no agent is
+installed. -Offline contacts nothing and takes every file from -Source and -Downloads.
 
 -Yes answers yes to every question (Python install, firewall rules); for agents and CI. The firewall
 step still shows Windows' own admin (UAC) prompt, which only a person can click.
+-Agent claude|codex (or --agent) picks the AI (Claude Code, or ChatGPT's Codex) without asking.
 Any argument it does not know is passed to `handby init` (e.g. --non-interactive --network lan).
 #>
 param(
@@ -39,10 +48,13 @@ param(
     [switch]$NoAutostart,
     [switch]$NoFirewall,
     [switch]$NoHelper,
+    [switch]$AdminInstall,
+    [switch]$AdminScripts,
     [switch]$NoHerdr,
     [switch]$NoPath,
     [switch]$NoOpen,
     [switch]$Yes,
+    [ValidateSet('', 'claude', 'codex')][string]$Agent = '',
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$InitArgs
 )
 $ErrorActionPreference = 'Stop'
@@ -72,6 +84,7 @@ $Pins = @(
 )
 if (-not $Prefix) { $Prefix = Join-Path $env:LOCALAPPDATA $AppName }
 if (-not $HomeDir) { $HomeDir = Join-Path $env:USERPROFILE ".$AppSlug" }
+$fresh = -not (Test-Path -LiteralPath (Join-Path $HomeDir 'config.json'))  # O-0220: a clean install
 if (-not $Downloads) { $Downloads = Join-Path $env:TEMP "$AppSlug-downloads" }
 if (-not $InitArgs) { $InitArgs = @() }
 
@@ -199,15 +212,19 @@ try {
     }
 } finally { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
 
-# 3b. an AI agent, signed in (O-0135): Claude Code via Anthropic's official installer if none is installed (asks
-#     first; -Yes agrees), then its browser sign-in. Not fatal: the setup page and doctor say what is left.
+# 3b. an AI agent, signed in (O-0135): what is installed, or Claude Code / Codex installed with its vendor's method
+#     (asks which; -Agent answers, -Yes agrees to installs), then its browser sign-in. Not fatal: the setup page and
+#     doctor say what is left. The choice is saved in $HomeDir for init.
 $cli = Join-Path $Prefix "bin\$AppSlug.py"
 if (-not $Offline) {
-    $saArgs = @('setup-agent'); if ($Yes) { $saArgs += '--yes' }
+    $saArgs = @('setup-agent', '--home', $HomeDir); if ($Yes) { $saArgs += '--yes' }
+    if ($Agent) { $saArgs += @('--agent', $Agent) }
     & $vpy $cli @saArgs
     if ($LASTEXITCODE -ne 0) { Say 'the AI agent step is not finished; the setup page shows what is left' }
-    $claudeBin = Join-Path $env:USERPROFILE '.local\bin'  # the native installer's folder: on PATH for this run too
-    if ((Test-Path -LiteralPath $claudeBin) -and ($env:Path -split ';') -notcontains $claudeBin) { $env:Path = "$claudeBin;$env:Path" }
+    # Claude Code's native installer folder, Node.js and npm's global folder (Codex): on PATH for this run too
+    foreach ($d in @((Join-Path $env:USERPROFILE '.local\bin'), (Join-Path $env:ProgramFiles 'nodejs'), (Join-Path $env:APPDATA 'npm'))) {
+        if ((Test-Path -LiteralPath $d) -and ($env:Path -split ';') -notcontains $d) { $env:Path = "$d;$env:Path" }
+    }
 }
 
 # 3c. Herdr (recommended, O-0168): relay\herdr_install.py fetches the pinned files (SHA-256 + Herdr's Authenticode
@@ -279,6 +296,13 @@ $mode = (Get-Content -LiteralPath $cfgFile -Raw | ConvertFrom-Json).network.mode
 #     service, locked data dir, firewall, migration). The elevated process gets a fresh environment and can't print
 #     here, so everything goes in the arguments and the result comes back in a log file.
 $helper = $false
+# O-0220: a clean install sets up every admin-level permission in this one sitting, so offer admin installs in the
+# same admin prompt. Opt-in (security review): -Yes never turns it on (it stays off; only a person's answer or
+# -AdminInstall does). A reinstall never adds it unasked: running without -AdminInstall turns it off.
+if ($fresh -and -not $Yes -and -not $NoHelper -and -not $AdminInstall -and
+    (Confirm-Step "Also let the agent install apps for all users, each one only after a Face ID yes on your phone (admin installs)?")) {
+    $AdminInstall = $true
+}
 if (-not $NoHelper) {
     if (Confirm-Step "Install the $AppName safety helper, so the AI agent can't undo its own safety gates (one admin prompt)?") {
         $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -290,6 +314,8 @@ if (-not $NoHelper) {
         $hArgs = "-I `"$iw`" --owner-sid $sid --home `"$HomeDir`" --source `"$Prefix`" --python-zip `"$pyZip`" " +
                  "--livekit-zip `"$lkZip`" --log `"$hlog`""
         if ($Offline) { $hArgs += " --offline-wheels `"$(Join-Path $Downloads 'wheels')`"" }
+        if ($AdminInstall) { $hArgs += ' --admin-install' }  # pins no phone: `admin pair` at the PC enrolls one
+        if ($AdminInstall -and $AdminScripts) { $hArgs += ' --admin-scripts' }  # O-0222: SYSTEM scripts, opt-in
         try {
             $p = Start-Process -FilePath $vpy -ArgumentList $hArgs -Verb RunAs -Wait -PassThru
             if (Test-Path -LiteralPath $hlog) { Say (Get-Content -LiteralPath $hlog -Raw).Trim() }
@@ -302,8 +328,21 @@ if (-not $NoHelper) {
         }
     }
     if (-not $helper) {
+        if ($AdminInstall) { Say 'admin installs not set up: they need the safety helper' }
         Say "safety helper not installed: the agent could undo the safety gates; run the installer again to add it"
     }
+}
+if ($AdminScripts -and -not $AdminInstall) { Say '-AdminScripts ignored: it needs -AdminInstall' }
+if ($NoHelper -and $AdminInstall) { Say '-AdminInstall ignored: admin installs need the safety helper (no -NoHelper)' }
+# O-0220: with admin installs, `admin pair` is THE pairing (it also tells the install service to trust that phone)
+$adminPair = $helper -and $AdminInstall
+function Say-Done($m) {
+    if ($adminPair) {
+        $m = "Done. Last step, at this PC: open a new terminal and run '$AppSlug admin pair'. Click Yes on the " +
+             "admin prompt, scan its code with your iPhone camera and type yes. That pairs your phone and lets it " +
+             "approve admin installs (use it instead of the code in the $AppName window)."
+    }
+    Say $m
 }
 
 # 5. firewall (LAN only; the helper's step added its own rules)
@@ -341,14 +380,14 @@ if (-not $NoOpen) {
     if ($LASTEXITCODE -eq 0 -and $app) {
         & $vpy (Join-Path $Prefix 'desktop\app.py') launch --home $HomeDir
         if ($LASTEXITCODE -eq 0) {
-            Say "Done. Scan the code in the $AppName window with your iPhone camera. You can close this window."
+            Say-Done "Done. Scan the code in the $AppName window with your iPhone camera. You can close this window."
             exit 0
         }
     }
     if ($LASTEXITCODE -eq 0) { & $vpy $cli pair --wait 60 }
     if ($LASTEXITCODE -eq 0) {
-        Say 'Done. Scan the code on the page that just opened with your iPhone camera. You can close this window.'
+        Say-Done 'Done. Scan the code on the page that just opened with your iPhone camera. You can close this window.'
         exit 0
     }
 }
-Say "Done. Open a new terminal, then: $AppSlug up   and   $AppSlug pair"
+Say-Done "Done. Open a new terminal, then: $AppSlug up   and   $AppSlug pair"

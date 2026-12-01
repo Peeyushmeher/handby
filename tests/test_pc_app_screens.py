@@ -12,7 +12,7 @@ from relay import setup
 from relay.config import load_config
 from test_cli import init
 
-SECTIONS = ["status", "phones", "agent", "permissions", "claudein", "teach", "calls", "uninstall"]
+SECTIONS = ["computer", "status", "phones", "agent", "permissions", "claudein", "teach", "calls", "uninstall"]
 
 
 class Ids(HTMLParser):
@@ -118,7 +118,7 @@ console.log(JSON.stringify(out));
     o = json.loads(r.stdout)
     assert o["before"] == ""
     assert o["tok"] == ["abc", "abc", "abc", ""]
-    assert o["unpaired"] == ["#setup", "claudein,phones,showall,status"]
+    assert o["unpaired"] == ["#setup", "claudein,computer,phones,showall,status"]  # O-0220: permissions first
     assert o["talk_unpaired"] == "#setup"
     assert o["paired"] == ["#talk", "talk", "talk"]
     assert o["late"] == ["#settings/phones", "xyz", "phones"]
@@ -132,9 +132,10 @@ def test_new_installs_talk_on_the_pc_existing_keep_their_value(tmp_path):  # D1
     old = tmp_path / "old"
     old.mkdir()
     (old / "config.json").write_text(json.dumps({"user_name": "x"}), encoding="utf-8")
-    assert load_config(old / "config.json").pc_voice is False
+    assert load_config(old / "config.json").pc_voice is True  # no key = on (the Talk screen is the main screen)
+    (old / "config.json").write_text(json.dumps({"user_name": "x", "pc_voice": False}), encoding="utf-8")
     assert init(old, "--agent-cmd", '["python","x.py"]', agent="custom") == 0
-    assert load_config(old / "config.json").pc_voice is False
+    assert load_config(old / "config.json").pc_voice is False  # an explicit false is kept
 
 
 def test_every_colour_is_a_token():  # O-0207: a new palette is a value swap in the :root blocks

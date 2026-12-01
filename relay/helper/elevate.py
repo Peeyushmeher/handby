@@ -14,6 +14,11 @@ It trusts nothing the helper (or the agent behind it) sends except bytes it re-c
 - winget: the manifest's one installer URL + SHA-256 and its Publisher for that exact id + version must be the
   signed ones (A3/A6);
 - a fixed argv per kind (no shell, absolute system paths), then an audit line (also on every failure, A7).
+O-0222 admin_script (its own switch, off by default): the same signature / pin / single-use checks over the exact
+script text and its SHA-256, refused while the helper is stopped or the switch file (written only by the elevated
+installer) is missing; the text runs once from a fresh file in a SYSTEM-only dir, time-limited, output capped.
+macOS (O-0224, a root LaunchDaemon; the same checks, then relay/helper/elevate_mac.py): kind pkg / app / app_remove,
+publisher written as Apple writes it, "Name (TEAMID)", so the Team ID is part of what the phone signed.
 SECURITY: this makes Handby an elevation service. A forged/replayed/swapped request = admin for the agent."""
 from __future__ import annotations
 
@@ -35,12 +40,37 @@ PIN_FILE = "phones.json"  # {device_id: sha256 hex of the phone's public key}, i
 MAX_AGE_S = 600  # the signed payload is good for at most 10 min (the helper caps approvals at 600 s too)
 MAX_SIZE = 500 * 1024 * 1024
 KEYS = {"msi": {"kind", "package_id", "name", "publisher", "url", "sha256", "size"},
-        "winget": {"kind", "package_id", "version", "name", "publisher", "url", "sha256", "size"}}
+        "winget": {"kind", "package_id", "version", "name", "publisher", "url", "sha256", "size"},
+        # macOS: pkg = a Developer ID Installer .pkg; app = a .dmg / .zip holding one .app (package_id = its bundle
+        # id); app_remove = delete that bundle from /Applications (nothing downloaded)
+        "pkg": {"kind", "package_id", "name", "publisher", "url", "sha256", "size"},
+        "app": {"kind", "package_id", "name", "publisher", "url", "sha256", "size"},
+        "app_remove": {"kind", "package_id", "name", "publisher"}}
+MAC_KINDS = ("pkg", "app", "app_remove")
+TEAM_PUB_RE = re.compile(r"^.+ \(([A-Z0-9]{10})\)$")  # "Example Corp (AB12CD34EF)": Apple's own "Name (TEAMID)"
 PKG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(:\d{1,5})?/[A-Za-z0-9._~%/+-]*$")
 TEXT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .,&()+'_-]{0,79}$")  # what the phone shows: plain and short
 VER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,39}$")
+# O-0222 admin_script: what the phone shows must be what runs. Printable ASCII + newline / tab only: no bidi or
+# zero-width tricks, no homoglyphs, no tab / CR (the CLI turns CRLF into LF before hashing). PLAN-REVIEW edit 12.
+SCRIPT_KEYS = {"purpose", "script", "sha256"}
+MAX_SCRIPT = 4000          # characters (= bytes, ASCII): the policy cap
+SCRIPT_RE = re.compile(r"[\x20-\x7e\n]+")      # used with fullmatch: "$" would let a trailing newline in
+PURPOSE_RE = re.compile(r"[\x20-\x7e]{1,120}")
+SCRIPTS_ON = "scripts_on"  # in the service's admin-only dir; only the elevated installer writes it (--admin-scripts)
+SCRIPT_TIMEOUT_S = 600
+MAX_OUT = 8000             # characters kept of stdout and of stderr each (16 KB in all; lengths are audited)
+# A warning on the card, NOT a filter: obfuscation can dodge any list (docs/approvals.md says so).
+# Security review L1: it also flags running or importing a file, and user-writable places (the text the person reads
+# is then not all that runs: whoever can write that file decides the rest).
+HIDING_RE = re.compile(r"(?i)(-e(nc|ncodedcommand)?\b|\biex\b|invoke-expression|frombase64string|downloadstring"
+                       r"|downloadfile|invoke-webrequest|\biwr\b|start-bitstransfer|net\.webclient"
+                       r"|(^|[\s;({|])&\s*\S"                    # the call operator: & <path> / & $x
+                       r"|(^|[\s;({|])\.\s+['\"$\w\\/.~]"       # dot-sourcing: . <path>
+                       r"|import-module\s+\S*[\\/]|start-process|\$env:(temp|tmp|userprofile|appdata|localappdata|public)"
+                       r"|\buserprofile\b|c:\\users\\|c:\\programdata\\)")
 
 
 class Refused(Exception):
@@ -53,12 +83,16 @@ def validate(params: dict) -> dict:
         raise Refused(f"params must be exactly {sorted(KEYS.get(p.get('kind'), KEYS['msi']))}")
     if not all(isinstance(v, str) for v in p.values()):
         raise Refused("params are strings")
-    if not PKG_RE.match(p["package_id"]) or not URL_RE.match(p["url"]) or not SHA_RE.match(p["sha256"]):
+    if not PKG_RE.match(p["package_id"]) or ("url" in p and (not URL_RE.match(p["url"]) or not SHA_RE.match(p["sha256"]))):
         raise Refused("bad package_id / url (https only) / sha256 (64 lowercase hex)")
     if not TEXT_RE.match(p["name"]) or not TEXT_RE.match(p["publisher"]):
         raise Refused("name / publisher: plain text, 80 characters at most")
-    if not p["size"].isdigit() or not 0 < int(p["size"]) <= MAX_SIZE:
+    if "size" in p and (not p["size"].isdigit() or not 0 < int(p["size"]) <= MAX_SIZE):
         raise Refused("size: the installer's size in bytes")
+    if p["kind"] in MAC_KINDS and not TEAM_PUB_RE.match(p["publisher"]):
+        raise Refused("publisher: as Apple writes it, Name (TEAMID), e.g. Example Corp (AB12CD34EF)")
+    if p["kind"] == "app" and not p["url"].lower().endswith((".dmg", ".zip")):
+        raise Refused("an app comes as a .dmg or .zip download")
     if "version" in p and not VER_RE.match(p["version"]):
         raise Refused("bad version")
     return p
@@ -68,12 +102,56 @@ def summary(p: dict) -> str:
     """The Face ID card / CLI text, derived ONLY from the signed params (never agent text). The source shows the host
     AND the first two path segments (github.com/<owner>/<repo>/...): the host alone hides whose repo it is (A3)."""
     from urllib.parse import urlsplit
+    if p["kind"] == "app_remove":
+        return f"Remove the app {p['name']} ({p['package_id']}) by {p['publisher']} from Applications, as administrator"
     u = urlsplit(p["url"])
     segs = [s for s in u.path.split("/") if s]
     where = "/".join([u.netloc] + segs[:2]) + ("/..." if len(segs) > 2 else "")
     ver = f" {p['version']}" if p.get("version") else ""
+    if p["kind"] == "app":  # the bundle id is what the install checks; the name is only what the agent wrote
+        ver = f" ({p['package_id']}) into Applications"
     return (f"Install {p['name']}{ver} by {p['publisher']} as administrator: from {where}, "
             f"{int(p['size']) / 1e6:.1f} MB, SHA-256 {p['sha256'][:12]}")
+
+
+def script_sha256(script: str) -> str:
+    return hashlib.sha256(script.encode("ascii")).hexdigest()
+
+
+def validate_script(params: dict) -> dict:
+    p = dict(params or {})
+    if set(p) != SCRIPT_KEYS or not all(isinstance(v, str) for v in p.values()):
+        raise Refused(f"params must be exactly {sorted(SCRIPT_KEYS)} (strings)")
+    if not PURPOSE_RE.fullmatch(p["purpose"]) or not p["purpose"].strip():
+        raise Refused("purpose: one line of plain text, 120 characters at most")
+    if len(p["script"]) > MAX_SCRIPT:
+        raise Refused(f"script: {MAX_SCRIPT} characters at most (the phone must show all of it)")
+    if not SCRIPT_RE.fullmatch(p["script"]) or not p["script"].strip():
+        raise Refused("script: printable ASCII (0x20-0x7E) and newlines only (no tabs)")
+    if not SHA_RE.match(p["sha256"]) or p["sha256"] != script_sha256(p["script"]):
+        raise Refused("sha256 is not the SHA-256 of this script")
+    return p
+
+
+def script_summary(p: dict) -> str:
+    """The Face ID card text: only the hash and line count (never agent text; the purpose and the whole script are
+    shown below it as signed params). PLAN-REVIEW edits 11 + 12."""
+    lines = p["script"].count("\n") + 1
+    warn = ("\nWARNING: it downloads, decodes or evaluates code, or runs files others can change, so the text below"
+            " may not be all it runs."
+            if HIDING_RE.search(p["script"]) else "")
+    return (f"Runs as SYSTEM: full control of this PC, for good (it could even approve its own requests later). "
+            f"PowerShell, {lines} lines, SHA-256 {p['sha256'][:16]}. Read the whole script before you approve.{warn}")
+
+
+CHECKS = {"admin_install": (validate, summary, "install"), "admin_script": (validate_script, script_summary, "script")}
+ADMIN_ACTIONS = tuple(CHECKS)  # PLAN-REVIEW edit 7: the one list the helper, its API and this service share
+
+
+def approve_word(action: str) -> str:
+    """PLAN-REVIEW edit 8: a script yes is signed over "\napprove-script", which only the app that shows the whole
+    script (scrolled to the end) signs. An old app's "\napprove" over a clipped card is refused."""
+    return "approve-script" if action == "admin_script" else "approve"
 
 
 def _no_dupes(pairs):
@@ -141,9 +219,13 @@ def authenticode_signer(path: Path) -> str:
 
 
 def verify(req: dict, devices: dict, used: set, now: float, verifier, pins: dict) -> dict:
-    """req = {payload, sig, device_id, params}. pins = this service's own {device_id: key sha256}. Returns the
-    validated params; raises Refused. Does NOT mark used."""
-    params = validate(req.get("params") or {})
+    """req = {payload, sig, device_id, params[, action]}. pins = this service's own {device_id: key sha256}. Returns
+    the validated params; raises Refused. Does NOT mark used."""
+    action = req.get("action") or "admin_install"
+    if action not in CHECKS:
+        raise Refused(f"unknown action {str(action)[:40]!r}")
+    check, card, noun = CHECKS[action]
+    params = check(req.get("params") or {})
     payload = req.get("payload")
     try:
         body = json.loads(payload, object_pairs_hook=_no_dupes)
@@ -151,10 +233,10 @@ def verify(req: dict, devices: dict, used: set, now: float, verifier, pins: dict
         raise Refused("payload is not JSON") from None
     if not isinstance(body, dict):
         raise Refused("payload is not a JSON object")
-    if body.get("action") != "admin_install" or body.get("params") != params or int(body.get("tier", 0)) < 2:
-        raise Refused("the signed payload is not this install")  # param-swapped / other action
-    if body.get("summary") != summary(params):
-        raise Refused("the phone was not shown this install")  # the card text is part of what was signed
+    if body.get("action") != action or body.get("params") != params or int(body.get("tier", 0)) < 2:
+        raise Refused(f"the signed payload is not this {noun}")  # param-swapped / other action
+    if body.get("summary") != card(params):
+        raise Refused(f"the phone was not shown this {noun}")  # the card text is part of what was signed
     exp = body.get("expires_at")
     if not isinstance(exp, (int, float)) or now > exp or exp - now > MAX_AGE_S:
         raise Refused("expired (or not short-lived)")
@@ -172,7 +254,7 @@ def verify(req: dict, devices: dict, used: set, now: float, verifier, pins: dict
         raise Refused("this phone's key is not enrolled with the install service: run "
                       "`handby admin pair` at the PC")
     try:
-        ok = verifier.verify(base64.b64decode(key["pub"]), f"{payload}\napprove".encode("utf-8"),
+        ok = verifier.verify(base64.b64decode(key["pub"]), f"{payload}\n{approve_word(action)}".encode("utf-8"),
                              base64.b64decode(req.get("sig") or "", validate=True))
     except Exception:
         ok = False
@@ -217,10 +299,11 @@ class Installer:
     found at service start. signer(path) -> the valid Authenticode signer's name, or ""."""
 
     def __init__(self, dir: Path, helper_state: Path, verifier, fetch, run, clock=time.time, query=None,
-                 winget: str = "", signer=authenticode_signer):
+                 winget: str = "", signer=authenticode_signer, probe=None, run_script=None):
         self.dir, self.helper_state, self.verifier = Path(dir), Path(helper_state), verifier
         self.fetch, self.run, self.clock, self.query, self.winget = fetch, run, clock, query, winget
-        self.signer = signer
+        self.signer, self.probe = signer, probe  # probe(argv) -> (rc, stdout + stderr): the macOS checks
+        self.run_script = run_script  # (argv, cwd, timeout, stopped) -> (rc, out, err): O-0222 admin_script
         self.used_file, self.audit_file = self.dir / "used.json", self.dir / "audit.jsonl"
         self._lock = threading.Lock()  # A4: one request at a time, so used check -> write can't interleave
 
@@ -242,6 +325,8 @@ class Installer:
             return self._handle(req)
 
     def _handle(self, req: dict) -> dict:
+        if req.get("action") == "admin_script":
+            return self._script(req)
         used = self._used()
         devices = json.loads(self.helper_state.read_text(encoding="utf-8")).get("devices", {})
         try:
@@ -254,7 +339,8 @@ class Installer:
         self.used_file.write_text(json.dumps(sorted(used | {rid})), encoding="utf-8")  # spent BEFORE anything runs
         work = Path(tempfile.mkdtemp(prefix="dl-", dir=self.dir))  # A2/A5: new per request; 0o700 = SYSTEM-only
         try:
-            rc = self._install(p, work / f"{p['package_id']}.{p['kind']}")
+            ext = p["url"].lower().rsplit(".", 1)[1] if p["kind"] == "app" else p["kind"]  # .dmg / .zip: tools go by name
+            rc = self._install(p, work / f"{p['package_id']}.{ext}")
         except Refused as e:
             self._audit(event="install_refused", why=str(e), package_id=p["package_id"], approval=rid)
             raise
@@ -263,11 +349,17 @@ class Installer:
             raise
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        self._audit(event="installed" if rc == 0 else "install_failed", package_id=p["package_id"], url=p["url"],
-                    sha256=p["sha256"], approval=rid, device=req["device_id"], rc=rc)
+        self._audit(event="installed" if rc == 0 else "install_failed", package_id=p["package_id"], url=p.get("url"),
+                    sha256=p.get("sha256"), kind=p["kind"], approval=rid, device=req["device_id"], rc=rc)
         return {"package_id": p["package_id"], "rc": rc}
 
     def _install(self, p: dict, dest: Path) -> int:
+        if p["kind"] in MAC_KINDS:
+            from relay.helper import elevate_mac
+            if self.probe is None:
+                raise Refused("the macOS checks are not available to the install service")
+            if p["kind"] == "app_remove":  # nothing to download
+                return elevate_mac.remove_app(p, dest.parent, self.probe)
         self.fetch(p["url"], dest)
         data = dest.read_bytes()
         got = hashlib.sha256(data).hexdigest()
@@ -286,4 +378,63 @@ class Installer:
                     "--scope", "machine", "--source", "winget", "--disable-interactivity", "--accept-source-agreements"]
             if not manifest_matches(self.query(show), p):
                 raise Refused("the winget manifest's publisher / installer URL / SHA-256 is not the approved one")
+        if p["kind"] == "pkg":
+            elevate_mac.check_pkg(p, dest, self.probe)
+            return self.run([elevate_mac.INSTALLER, "-pkg", str(dest), "-target", "/"])
+        if p["kind"] == "app":
+            return elevate_mac.install_app(p, dest, dest.parent, self.probe)
         return self.run(command(p, dest, self.winget))
+
+    def _stopped(self) -> bool:
+        """PLAN-REVIEW edit 9: polled while a script runs; Stop in the helper (or an unreadable state) kills it."""
+        try:
+            return json.loads(self.helper_state.read_text(encoding="utf-8")).get("stopped") is not False
+        except (OSError, ValueError):
+            return True
+
+    def _script(self, req: dict) -> dict:
+        """O-0222: one approved PowerShell script, once, as SYSTEM. Every refusal leaves an audit line."""
+        sha = str((req.get("params") or {}).get("sha256"))[:64]
+        try:
+            if not (self.dir / SCRIPTS_ON).is_file():
+                raise Refused("admin scripts are off on this PC (installer -AdminScripts turns them on)")
+            st = json.loads(self.helper_state.read_text(encoding="utf-8"))
+            if st.get("stopped") is not False:  # Stop on (or a state without the flag): nothing runs
+                raise Refused("stopped: resume first")
+            if self.run_script is None:
+                raise Refused("this install service can't run scripts")
+            used = self._used()
+            p = verify(req, st.get("devices", {}), used, self.clock(), self.verifier, self._pins())
+        except Refused as e:
+            self._audit(event="script_refused", why=str(e), sha256=sha)
+            raise
+        rid = json.loads(req["payload"])["id"]
+        self.used_file.write_text(json.dumps(sorted(used | {rid})), encoding="utf-8")  # spent BEFORE anything runs
+        work = Path(tempfile.mkdtemp(prefix="ps-", dir=self.dir))  # fresh, inside the SYSTEM + Administrators dir
+        base = {"sha256": p["sha256"], "approval": rid, "device": req["device_id"], "purpose": p["purpose"],
+                "script": p["script"]}  # edit 13: the text lives in this admin-only audit, not the helper's
+        try:
+            path = work / "script.ps1"
+            with open(path, "xb") as f:
+                f.write(p["script"].encode("ascii"))
+            if hashlib.sha256(path.read_bytes()).hexdigest() != p["sha256"]:  # what runs is what was signed
+                raise Refused("the script file is not the approved text")
+            rc, out, err = self.run_script(script_command(path), work, SCRIPT_TIMEOUT_S, self._stopped)
+        except Refused as e:
+            self._audit(event="script_refused", why=str(e), **base)
+            raise
+        except Exception as e:  # A7: a spent approval always leaves an audit line
+            self._audit(event="script_failed", why=type(e).__name__, **base)
+            raise
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        out, err = out or "", err or ""
+        self._audit(event="script_ran" if rc == 0 else "script_failed", rc=rc, out_len=len(out), err_len=len(err),
+                    **base)
+        return {"sha256": p["sha256"], "rc": rc, "stdout": out[:MAX_OUT], "stderr": err[:MAX_OUT],
+                "truncated": len(out) > MAX_OUT or len(err) > MAX_OUT}
+
+
+def script_command(path: Path) -> list[str]:
+    """The fixed argv: absolute powershell.exe, no profile, no prompts, the one file. No shell."""
+    return [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(path)]

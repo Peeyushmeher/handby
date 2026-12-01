@@ -82,7 +82,8 @@ def test_setup_routes(tmp_path, monkeypatch):
                  network=NetworkConfig(mode="lan", host="192.0.2.10"))
     h = HelperStub()
     monkeypatch.setattr(setup, "status", lambda c, devs, last, conn, mode: {"phone": [bool(devs), ""], "conn": conn})
-    monkeypatch.setattr(main, "_claude_exe", lambda: None)  # never run the real `claude auth status`
+    monkeypatch.setattr(main, "_agent_exe", lambda preset: None)  # never run the real `claude auth status`
+    monkeypatch.setattr(main.permissions, "status", lambda mode: {})  # O-0220 rows: tests/test_permissions.py
 
     async def run():
         relay = type("R", (), {"phone_connected": False})()
@@ -138,7 +139,7 @@ def test_init_trusts_the_claude_agent_folder_and_doctor_checks_it(tmp_path, monk
     assert setup.is_trusted(home / "agent")
     monkeypatch.setenv("BV_HOME", str(home))
     monkeypatch.setattr(cli, "agent_version", lambda exe: "fake 1.0")
-    monkeypatch.setattr(cli, "agent_run", lambda argv, interactive=False: 0)  # never the real `claude auth status`
+    monkeypatch.setattr(cli, "agent_run", lambda argv, interactive=False, quiet=False: 0)  # never the real `claude auth status`
     capsys.readouterr()
     cli.main(["doctor"])
     assert any(l.startswith("OK") and "Claude Code trusts" in l for l in capsys.readouterr().out.splitlines())

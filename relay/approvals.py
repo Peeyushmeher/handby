@@ -51,9 +51,9 @@ DEFAULT_ACTIONS = {
     "draft_email": 0, "send_email": 0, "send_message": 0,
     "create_account": 1, "start_trial": 1, "cancel_subscription": 1,  # t7y/O-0149: a Yes-tap, site + email shown
     "confirm_item": 1, "phone_call": 1, "install_user_app": 1, "edit_outside_git": 1, "fill_form_no_submit": 1, "sign_in_existing_session": 1,
-    "admin_install": 2, "credential_fill": 2, "payment_under_cap": 2,
+    "admin_install": 2, "admin_script": 2, "credential_fill": 2, "payment_under_cap": 2,
     "payment": 2, "bulk_delete": 2, "money_transfer": 2, "desktop_control_on": 2, "pair_new_device": 2,
-    "resume_agent": 2, "lower_approval_tiers": 2, "remove_phone": 2,
+    "desktop_consent": 2, "resume_agent": 2, "lower_approval_tiers": 2, "remove_phone": 2,
     "delete_outside_workspace": 2, "change_account_settings": 2, "otp_autofill": 2,
     "raise_caps": 3, "change_tiers": 3, "enable_admin_helper": 3, "enable_desktop_control": 3,
     "reset_primary_email": 3, "export_vault": 3, "crypto_or_wire_transfer": 3, "disable_audit_log": 3,
@@ -64,8 +64,10 @@ FLOOR = {k: 3 for k, v in DEFAULT_ACTIONS.items() if v == 3}
 # when computer control is turned on. Everyday browser and app use stays tier 0.
 FLOOR.update({k: 2 for k in ("payment", "payment_under_cap", "credential_fill", "bulk_delete", "money_transfer",
                              "desktop_control_on", "pair_new_device",  # O-0138 M1: no silent phone swap
+                             "desktop_consent",  # O-0221: one click on a macOS security prompt
                              "resume_agent", "lower_approval_tiers",  # M2: the agent can't undo its own gates
-                             "remove_phone")})  # re-test F1: no revoke-then-pair
+                             "remove_phone",  # re-test F1: no revoke-then-pair
+                             "admin_script")})  # PLAN-REVIEW edit 15 (admin_script)
 FLOOR.update({k: 1 for k in ("create_account", "start_trial", "cancel_subscription")})  # never silent
 # M2: files that change what is allowed; an edit the relay didn't make is announced on the phone.
 WATCHED = {"devices.json": "the paired phone", "approval_keys.json": "the phone's approval key",
@@ -334,9 +336,11 @@ def _norm(text: str) -> str:
     return " ".join(re.sub(r"[^a-z ]", " ", text).split())
 
 
-def _clean_params(params: dict) -> dict:
-    """str -> str only, capped, so the card and the log show exactly what was asked."""
-    return {str(k)[:64]: str(v)[:500] for k, v in list(params.items())[:20]}
+def _clean_params(params: dict, action: str = "") -> dict:
+    """str -> str only, capped, so the card and the log show exactly what was asked (an admin_script's script: 4096,
+    so one over its 4000 cap is refused by the helper's check, never cut to fit)."""
+    long = action == "admin_script"
+    return {str(k)[:64]: str(v)[:4096 if long and k == "script" else 500] for k, v in list(params.items())[:20]}
 
 
 class Approvals:
@@ -509,7 +513,7 @@ class Approvals:
                       timeout_s: float | None = None) -> dict:
         if not (isinstance(action, str) and ACTION_RE.match(action)):
             raise ValueError("action must match [a-z0-9_.-]{1,64}")
-        params = _clean_params(params or {})
+        params = _clean_params(params or {}, action)
         summary = str(summary)[:300]
         if self.helper is not None:
             args = {"action": action, "params": params, "summary": summary}
@@ -918,6 +922,7 @@ def cli(argv: list[str] | None = None) -> int:
     a.add_argument("--summary", default="")
     a.add_argument("--param", action="append", default=[], metavar="KEY=VALUE")
     a.add_argument("--timeout", type=float)
+    a.add_argument("--script-file", help="admin_script: the PowerShell script (no quoting, no command-line limit)")
     sub.add_parser("verify-audit", help="check the audit log's hash chain")
     args = ap.parse_args(argv)
     from relay.config import load_config
@@ -927,12 +932,27 @@ def cli(argv: list[str] | None = None) -> int:
         print("audit log intact" if bad is None else f"audit log broken at line {bad}")
         return 0 if bad is None else 1
     params = dict(p.split("=", 1) if "=" in p else (p, "") for p in args.param)
-    if args.action == "admin_install":  # O-0170: say in plain words what the phone will show; refuse bad params here
-        from relay.helper.elevate import Refused, summary, validate
+    if args.script_file:  # PLAN-REVIEW edit 7: from a file, not --param (quoting, the 8191-character line)
+        from pathlib import Path
         try:
-            print(f"Asking the phone: {summary(validate(params))}", file=sys.stderr)
+            params["script"] = Path(args.script_file).read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as e:
+            print(json.dumps({"decision": "error", "reason": f"--script-file: {e}"}), file=sys.stderr)
+            return 2
+    if args.action == "admin_script" and "script" in params:  # O-0222: the phone signs the text + its hash
+        from relay.helper.elevate import script_sha256
+        params["script"] = params["script"].replace("\r\n", "\n")
+        try:
+            params.setdefault("sha256", script_sha256(params["script"]))
+        except UnicodeEncodeError:
+            pass  # the check below says why
+    if args.action in ("admin_install", "admin_script"):  # say in plain words what the phone will show
+        from relay.helper.elevate import CHECKS, Refused
+        check, card, _ = CHECKS[args.action]
+        try:
+            print(f"Asking the phone: {card(check(params))}", file=sys.stderr)
         except Refused as e:
-            print(json.dumps({"decision": "error", "reason": f"admin_install: {e}"}), file=sys.stderr)
+            print(json.dumps({"decision": "error", "reason": f"{args.action}: {e}"}), file=sys.stderr)
             return 2
     import urllib.error
     try:
@@ -944,7 +964,56 @@ def cli(argv: list[str] | None = None) -> int:
         print(json.dumps({"decision": "error", "reason": f"relay not reachable: {e}"}), file=sys.stderr)
         return 2
     print(json.dumps(out))
+    if args.action in ("admin_install", "admin_script") and out.get("decision") == "approved":
+        return admin_install(cfg.home, str(out.get("id", "")), params,
+                             **({"method": "admin_script"} if args.action == "admin_script" else {}))
     return 0 if out.get("decision") == "approved" else 1
+
+
+def admin_install(home, approval_id: str, params: dict, wait_s: float = 1800, helper=None,
+                  method: str = "admin_install") -> int:
+    """O-0170: after the phone's yes, the safety helper spends that approval and hands the signed request to the
+    install service, which re-checks everything itself. Waits for its result. 0 = installed. O-0222: method
+    admin_script runs the approved script instead, and prints its exit code and output."""
+    import sys
+    from relay.helper_api import HelperError, read_mode
+    from relay.naming import APP_SLUG
+    if helper is None:
+        mode = read_mode(home)
+        if mode["mode"] not in ("service", "daemon"):
+            print("NOT installed: admin installs need the safety helper (Windows: installer -AdminInstall; "
+                  "Mac: the installer's 'Admin installs by Face ID' option)")
+            return 1
+        from relay.helper.client import HelperClient
+        helper = HelperClient(mode["addr"], mode.get("server_sid"), connect_wait=5)
+    try:
+        seq = helper.call("events", {"after": 1 << 62, "timeout_s": 0})["seq"]
+        helper.call(method, {**params, "approval_id": approval_id})
+        end = time.monotonic() + wait_s
+        while time.monotonic() < end:
+            r = helper.call("events", {"after": seq, "timeout_s": 25})
+            seq = r["seq"]
+            for ev in r["events"]:
+                if ev.get("kind") == f"{method}_done" and ev.get("approval_id") == approval_id:
+                    if method == "admin_script":
+                        if not ev.get("ok"):
+                            print(f"NOT run: {ev.get('error') or 'refused'}")
+                            return 1
+                        print(json.dumps({k: ev.get(k) for k in ("rc", "stdout", "stderr", "truncated")}))
+                        return 0 if ev.get("rc") == 0 else 1
+                    if ev.get("ok"):
+                        print(f"installed {params.get('package_id')}")
+                        return 0
+                    print(f"NOT installed: {ev.get('error') or 'refused'}")
+                    return 1
+    except HelperError as e:
+        print(f"NOT installed: {e.code}: {e.msg}")
+        return 1
+    except OSError as e:
+        print(f"NOT installed: safety helper not reachable: {e}", file=sys.stderr)
+        return 2
+    print(f"no result after {int(wait_s)} s: check `{APP_SLUG} helper status` and the audit log", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

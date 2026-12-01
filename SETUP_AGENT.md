@@ -13,9 +13,11 @@ type it that does not go through you.
 
 ## 0. Facts to collect first (ask in one message)
 
-1. Which agent should answer the phone: `claude` (Claude Code, verified), `codex` (verified), or
-   `gemini` / `aider` / `opencode` (experimental). It must already be installed and logged in on this
-   computer. Check it with `<agent> --version`.
+1. Which AI should answer the phone: `claude` (Claude, via Claude Code) or `codex` (ChatGPT, via OpenAI's
+   Codex CLI); both verified. `gemini` / `aider` / `opencode` are experimental. Claude Code and Codex need not
+   be installed yet: the installer installs the chosen one with its vendor's method (Codex: `npm install -g
+   @openai/codex`, Node.js LTS first if missing) and runs its sign-in (`claude auth login` / `codex login`,
+   a browser sign-in: **PERSON**). Check with `claude auth status` / `codex login status` (exit 0 = signed in).
 2. Which folder that agent should work in. The voice rules get written into that folder's `CLAUDE.md` /
    `AGENTS.md`, between markers, and the rest of the file is kept. Default: `~/.handby/agent`.
 3. Network: **tailscale** (works away from home; Tailscale must be installed and logged in on the computer

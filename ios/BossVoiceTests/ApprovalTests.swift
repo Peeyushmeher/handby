@@ -25,6 +25,25 @@ final class ApprovalTests: XCTestCase {
         XCTAssertNil(ApprovalCard(message: Data(#"{"type":"approval_done","id":"x"}"#.utf8)))
     }
 
+    func testAdminScriptSignsItsOwnWordAndMustBeReadToTheEnd() throws {
+        let payload = #"{"action":"admin_script","expires_at":\#(Int(Date().timeIntervalSince1970 + 120)),"id":"s1","nonce":"n","params":{"purpose":"x","script":"Get-Date","sha256":"ab"},"pc":"PC","summary":"Runs as SYSTEM","tier":2,"v":1}"#
+        let m = try JSONSerialization.data(withJSONObject: ["type": "approval_request", "v": 1, "id": "s1",
+                                                             "payload": payload])
+        let c = try XCTUnwrap(ApprovalCard(message: m))
+        XCTAssertTrue(c.mustReadToEnd)
+        XCTAssertEqual(c.params.first(where: { $0.0 == "script" })?.1, "Get-Date")
+        XCTAssertEqual(ApprovalMessage.signedMessage(c.payload, action: c.action), Data((payload + "\napprove-script").utf8))
+        let pay = try XCTUnwrap(ApprovalCard(message: request()))
+        XCTAssertFalse(pay.mustReadToEnd)
+        XCTAssertEqual(ApprovalMessage.signedMessage(pay.payload, action: pay.action), Data((pay.payload + "\napprove").utf8))
+    }
+
+    func testScriptLinesAreTheRealLinesNumbered() {
+        let lines = ApprovalCard.numberedLines("Get-Date\n\n# a very long comment that wraps on a phone screen; Stop-Computer")
+        XCTAssertEqual(lines.map(\.0), [1, 2, 3])
+        XCTAssertEqual(lines.map(\.1), ["Get-Date", "", "# a very long comment that wraps on a phone screen; Stop-Computer"])
+    }
+
     func testKeyMessageIsAnX963PointTheComputerAccepts() throws {
         let s = SoftwareSigner()
         let m = json(ApprovalMessage.key(s))

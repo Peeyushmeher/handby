@@ -42,8 +42,8 @@ def test_near_misses_are_not_phrases(text):
 
 # ---------- config ----------
 
-def test_pc_voice_off_by_default(tmp_path):
-    assert load_config(tmp_path / "none.json").pc_voice is False
+def test_pc_voice_on_unless_set_false(tmp_path):
+    assert load_config(tmp_path / "none.json").pc_voice is True  # no key = on (upgrades too); false stays off
     p = tmp_path / "c.json"
     p.write_text(json.dumps({"pc_voice": "yes"}))
     with pytest.raises(ValueError):
@@ -375,3 +375,30 @@ def test_mac_mic_permission_bits():
     swift = (ROOT / "desktop/mac/main.swift").read_text()
     assert "requestMediaCapturePermissionFor" in swift
     assert '.microphone' in swift and '"127.0.0.1"' in swift and "origin.port == port" in swift
+
+
+def test_rejoined_phone_with_open_mic_is_heard(tmp_path):
+    """2026-11-30: the phone left while muted and came back with its mic already open: no 'unmuted' event, so the
+    relay stayed muted and dropped every word. The track's own state now decides."""
+    w, _ = wiring(tmp_path)
+
+    async def run():
+        dev, _s = w.helper.pair_phone("iPhone")
+        w.devices = w.helper.call("status")["devices"]
+        p = type("P", (), {"identity": f"phone-{dev}"})()
+        track = type("T", (), {"kind": main.rtc.TrackKind.KIND_AUDIO})()
+        muted = type("Pub", (), {"kind": main.rtc.TrackKind.KIND_AUDIO, "muted": True})()
+        open_ = type("Pub", (), {"kind": main.rtc.TrackKind.KIND_AUDIO, "muted": False})()
+        w._watch_phone_track(track, muted, p)
+        await settle()
+        assert w.relay.muted  # first visit: joined muted
+        w._watch_phone_track(track, open_, p)  # back with the mic open, no event
+        await settle()
+        assert not w.relay.muted and w.active == handoff.PHONE
+        # PC live and the phone comes back with its mic open: the phone takes over
+        await w.pc_attach(FakeWS())
+        await w.switch(handoff.PC, "pc button")
+        w._watch_phone_track(track, open_, p)
+        await settle()
+        assert w.active == handoff.PHONE and not w.relay.muted
+    asyncio.run(run())

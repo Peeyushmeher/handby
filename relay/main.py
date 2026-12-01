@@ -3,6 +3,7 @@
 Run: .venv\\Scripts\\python -m relay.main   (start-voice.cmd does this)
 """
 import asyncio
+import dataclasses
 import hmac
 import json
 import math
@@ -25,13 +26,13 @@ from dotenv import load_dotenv
 from livekit import rtc
 
 from relay import learn, voices
-from relay import approvals as approvals_mod, buy as buy_mod, card as card_mod, desktop as desktop_mod, local_stt, setup
-from relay import handoff, helper_api, idle, recovery
+from relay import approvals as approvals_mod, buy as buy_mod, card as card_mod, desktop as desktop_mod, local_stt, permissions, setup
+from relay import handoff, helper_api, idle, recovery, uac
 from relay.handoff import PC, PHONE
 from relay.naming import APP_NAME
 from relay.helper_api import HelperError
 from relay.agents import make_adapter
-from relay.config import Config, env_path, load_config
+from relay.config import Config, env_path, load_config, save_config
 from relay.config import TOKEN_HEADER, local_headers, local_token  # noqa: E402
 from relay.core import Relay
 from relay.pairing import pair_link
@@ -197,9 +198,11 @@ class Wiring:
                                                  self._send_approval, pc_name=platform.node(), helper=helper)
         if hasattr(self.adapter, "approvals"):  # O-0170: a permission dialog in the terminal -> the approval tiers
             self.adapter.approvals = self.approvals
-        self.desktop = desktop_mod.Desktop(cfg.home, self.approvals)  # O-0139: off until the panel turns it on
+        self.desktop = desktop_mod.Desktop(cfg.home, self.approvals,  # O-0139: off until the panel turns it on
+                                           tell=self._tell_prompt)
         self.buying = buy_mod.Buying(cfg.home, self.approvals, self._show_file)  # O-0144
         self.cards = card_mod.Cards(cfg.home, self.approvals, self.buying)  # fallback card in the OS store
+        self.desktop.show = self._show_file  # O-0222: the allow box's picture on the phone before its Face ID card
         self.learner = learn.Learner(cfg.home, None, self.adapter.deliver, self._recording_status,  # O-0145
                                      user=cfg.user_name, interval=learn.INTERVAL_S, screen_factory=learn.native_screen)
         self.restore_stop()  # re-test F3: a restart must not clear Stop
@@ -354,9 +357,27 @@ class Wiring:
                                                        destination_identities=[self.phone_identity])
         return True
 
+    def _agent_pending(self) -> bool:
+        """A Face ID card waiting, or the agent busy with a command (recent status), for the UAC watcher."""
+        return bool(self.approvals and self.approvals.pending) or (
+            time.monotonic() - getattr(self, "_active_at", -math.inf) < uac.PENDING_S)
+
+    async def _tell_uac(self) -> None:
+        log.warning("a UAC prompt is up while the agent works: told the phone")
+        await self.send_status("working", uac.LABEL)
+        await self.relay.speak(uac.MSG, False)
+
+    async def _tell_prompt(self, msg: str) -> None:
+        """O-0221: computer control refused because a macOS security prompt is up: say what it asks."""
+        log.warning("a macOS security prompt is up while the agent works: told the phone")
+        await self.send_status("working", "Security prompt on the Mac: needs you")
+        await self.relay.speak(msg, False)
+
     async def send_status(self, state: str, label: str = "") -> None:
         """The app's status line (heard / thinking / working + label / didnt_catch / idle). Best effort."""
         await self._pc_json({"type": "status", "state": state, "label": label[:60]})
+        if label != uac.LABEL:  # our own notice is not the agent being busy
+            self._active_at = time.monotonic() if state != "idle" else -math.inf  # the agent is busy (uac watcher)
         if not (self.room and self.phone_identity):
             return
         try:
@@ -816,6 +837,11 @@ class Wiring:
         self._phone_track = track
         if self.active == PHONE:  # PC live: the phone isn't transcribed (O-0153)
             self._start_phone_stt()
+        if pub is not None and isinstance(getattr(pub, "muted", None), bool):
+            # A (re)joined phone whose mic is already open sends no 'unmuted' event, and the mute state from its
+            # last visit would drop every word: take the state from the track itself (and, if unmuted while the
+            # PC is live, the phone takes over as an unmute would).
+            self._on_muted(participant, pub, pub.muted)
 
     async def _muted(self) -> None:
         await self._local_drain()
@@ -967,6 +993,8 @@ class Wiring:
         """Stay in room `boss` forever; reconnect if LiveKit goes away."""
         if not getattr(self, "_watching", None):
             self._watching = asyncio.create_task(self.watch_events())
+            if sys.platform == "win32":
+                self._uac = asyncio.create_task(uac.watch(self._agent_pending, self._tell_uac))
         if self.cfg.pc_voice and self.cfg.pc_voice_suggest and self.suggester is None:
             self._start_suggester()
         while True:
@@ -1250,10 +1278,12 @@ async def handle_setup_status(request: web.Request) -> web.Response:
         st["cards"] = await asyncio.to_thread(w.cards.list)
     if w and getattr(w, "learner", None):
         st["learn"] = w.learner.view()
-    if request.app["cfg"].agent.preset == "claude":
-        signed = await claude_signed_in_cached()
-        if signed is not None:  # only when Claude Code is installed here
-            st["claude_signed_in"] = signed
+    perms = await asyncio.to_thread(permissions.status, request.app["helper_mode"])
+    if perms:  # O-0220: the Setup screen's Permissions rows (Mac, Windows); none on Linux
+        st["perms"] = perms
+    signed = await agent_signed_in_cached(request.app["cfg"].agent.preset)
+    if signed is not None:  # only for an agent with a browser sign-in (Claude Code, Codex) installed here
+        st["agent_signed_in"], st["agent_label"] = signed, _signin(request.app["cfg"].agent.preset)[0]
     return web.json_response(st, headers={"Cache-Control": "no-store"})
 
 
@@ -1325,7 +1355,10 @@ async def handle_approval_request(request: web.Request) -> web.Response:
     if not isinstance(params, dict) or not (timeout is None or isinstance(timeout, (int, float)) and timeout > 0):
         return web.json_response({"error": 'want {"action": str, "params": {str: str}, "summary": str}'}, status=400)
     try:
-        out = await w.approvals.request(b.get("action"), params, b.get("summary", ""), timeout)
+        if b.get("action") == "desktop_consent" and getattr(w, "desktop", None):  # O-0221: bound to the box up now
+            out = await w.desktop.ask_consent(str(b.get("summary", "")), timeout, params)
+        else:
+            out = await w.approvals.request(b.get("action"), params, b.get("summary", ""), timeout)
     except ValueError as e:
         return web.json_response({"error": str(e)}, status=400)
     return web.json_response(out)
@@ -1515,6 +1548,24 @@ async def handle_setup_stop(request: web.Request) -> web.Response:
     return web.json_response({"stopped": True})
 
 
+async def handle_setup_perms(request: web.Request) -> web.Response:
+    """O-0220 Setup › Permissions, a person's click: {"ask": accessibility|screen|screenshot|files|automation,
+    "bundle"} raises that OS prompt, {"open": pane} opens its System Settings pane. Fixed lists only (400 otherwise).
+    The worst an agent holding the local token can do here is open a pane or a prompt only a person can answer."""
+    if bad := _setup_guard(request):
+        return bad
+    if not permissions.on_mac():
+        return web.json_response({"error": "these permissions are Mac only"}, status=404)
+    b = await _setup_json(request)
+    try:
+        if "open" in b:
+            await asyncio.to_thread(permissions.open_pane, str(b["open"]))
+            return web.json_response({"opened": b["open"]})
+        return web.json_response(await asyncio.to_thread(permissions.ask, str(b.get("ask")), str(b.get("bundle") or "")))
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
+
+
 def _restart_soon() -> None:
     asyncio.get_running_loop().call_later(0.5, os._exit, 0)  # ponytail: `up` restarts the relay in 3 s
 
@@ -1529,6 +1580,21 @@ async def handle_setup_restart(request: web.Request) -> web.Response:
     log.info("restart asked (setup page / CLI)")
     _restart_soon()
     return web.json_response({"restarting": True})
+
+
+async def handle_setup_pc_voice(request: web.Request) -> web.Response:
+    """Talk screen > Turn on talking here: pc_voice true in config.json, then a restart so every part reads it."""
+    if bad := _setup_guard(request):
+        return bad
+    if (await hcall(request.app["helper"], "status")).get("stopped"):  # same rule as restart: no way round Stop
+        return web.json_response({"error": "stopped: resume first (the phone's Resume, or the panel with Face ID)"},
+                                 status=403)
+    cfg: Config = request.app["cfg"]
+    path = Path(os.environ.get("BV_CONFIG") or cfg.home / "config.json")
+    await asyncio.to_thread(lambda: save_config(dataclasses.replace(load_config(path), pc_voice=True), path))
+    log.info("talking on this computer turned on (setup page); restarting")
+    _restart_soon()
+    return web.json_response({"pc_voice": True})
 
 
 def uninstall_argv(root: Path, py: str, win: bool) -> list[str]:
@@ -1557,20 +1623,32 @@ async def handle_setup_uninstall(request: web.Request) -> web.Response:
     return web.json_response({"uninstalling": True})
 
 
-# O-0135: is Claude Code signed in? The setup page polls every 3 s; the check runs at most every 30 s.
+# O-0135: is the agent (Claude Code, Codex) signed in? The setup page polls every 3 s; the check runs at most every 30 s.
 _SIGNED_IN: dict = {}
 
 
-def _claude_exe() -> str | None:
+def _signin(preset: str) -> tuple[str, dict | None]:
+    """(its name for people, its sign-in commands from agent_presets.json); None = no browser sign-in."""
+    from relay.agents import load_presets
+    p = load_presets().get(preset) or {}
+    return p.get("name", preset), p.get("signin")
+
+
+def _agent_exe(preset: str) -> str | None:
+    if preset == "codex":
+        return shutil.which("codex")
+    if preset != "claude":
+        return None
     exe = shutil.which("claude")
     native = Path.home() / ".local" / "bin" / ("claude.exe" if os.name == "nt" else "claude")
     return exe or (str(native) if native.exists() else None)
 
 
-async def _claude_signed_in(exe: str) -> bool:
+async def _agent_signed_in(argv: list[str]) -> bool:
+    """`claude auth status` / `codex login status`: exit 0 = signed in. Output dropped (it can show the email)."""
     try:
-        p = await asyncio.create_subprocess_exec(exe, "auth", "status", stdout=asyncio.subprocess.DEVNULL,
-                                                 stderr=asyncio.subprocess.DEVNULL)
+        p = await asyncio.create_subprocess_exec(*argv, stdin=asyncio.subprocess.DEVNULL,
+                                                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
         return await asyncio.wait_for(p.wait(), 10) == 0
     except (OSError, asyncio.TimeoutError):
         return False
@@ -1582,26 +1660,27 @@ def _start_detached(argv: list[str]) -> None:
                      **({"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True}))
 
 
-async def claude_signed_in_cached() -> bool | None:
-    """None = Claude Code isn't installed here (or isn't the agent); else signed in or not."""
-    exe = _claude_exe()
-    if not exe:
+async def agent_signed_in_cached(preset: str) -> bool | None:
+    """None = the agent has no browser sign-in or isn't installed here; else signed in or not."""
+    si, exe = _signin(preset)[1], _agent_exe(preset)
+    if not si or not exe:
         return None
     now = time.monotonic()
     if _SIGNED_IN.get("exe") != exe or now - _SIGNED_IN.get("t", -1e9) > 30:
-        _SIGNED_IN.update(exe=exe, t=now, ok=await _claude_signed_in(exe))
+        _SIGNED_IN.update(exe=exe, t=now, ok=await _agent_signed_in([exe, *si["status"]]))
     return _SIGNED_IN["ok"]
 
 
 async def handle_setup_agent_login(request: web.Request) -> web.Response:
-    """Setup page > Sign in to Claude (O-0135): `claude auth login` opens the browser. For installs with no terminal
-    (the Mac pkg). UNTESTED ON MAC."""
+    """Setup page > Sign in (O-0135): `claude auth login` / `codex login` opens the browser. For installs with no
+    terminal (the Mac pkg). UNTESTED ON MAC."""
     if bad := _setup_guard(request):
         return bad
-    exe = _claude_exe()
-    if not exe:
-        return web.json_response({"error": "Claude Code isn't installed on this computer"}, status=404)
-    _start_detached([exe, "auth", "login"])
+    preset = request.app["cfg"].agent.preset
+    (label, si), exe = _signin(preset), _agent_exe(preset)
+    if not si or not exe:
+        return web.json_response({"error": f"{label} isn't installed on this computer"}, status=404)
+    _start_detached([exe, *si["login"]])
     _SIGNED_IN.clear()
     return web.json_response({"started": True})
 
@@ -1714,6 +1793,8 @@ def speak_app(cfg: Config, helper, relay, wiring, helper_mode: str = "inprocess"
     app.router.add_post("/setup/approvals/deny", handle_setup_deny)
     app.router.add_post("/setup/stop", handle_setup_stop)
     app.router.add_post("/setup/restart", handle_setup_restart)
+    app.router.add_post("/setup/perms", handle_setup_perms)
+    app.router.add_post("/setup/pc-voice", handle_setup_pc_voice)
     app.router.add_post("/setup/key", handle_setup_key)
     app.router.add_post("/setup/calls", handle_setup_calls)
     app.router.add_post("/setup/calls/status", handle_setup_calls_status)

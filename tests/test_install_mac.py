@@ -105,3 +105,31 @@ def test_symlinked_home_refused(tmp_path):
     with pytest.raises(RuntimeError, match="symlink"):
         im.install(argparse.Namespace(owner="m", home=str(link), source=".", livekit_tar="x"), Run(), object(),
                    root=tmp_path / "root", owner_uid=1)
+
+
+def test_a_failed_reinstall_loads_the_old_daemon_again(tmp_path, monkeypatch):
+    ran = []
+
+    class R:
+        def run(self, argv, check=True):
+            ran.append(list(argv))
+            return 0, ""
+
+    def boom(*a, **k):
+        raise RuntimeError("copy failed")
+    monkeypatch.setattr(im, "_install", boom)
+    plist = tmp_path / "local.helper.plist"
+    inst = tmp_path / "local.installer.plist"  # O-0224: the install service, loaded again too when it was on
+    monkeypatch.setattr(im, "Layout", lambda root: argparse.Namespace(plist=plist, inst_plist=inst))
+    with pytest.raises(RuntimeError):
+        im.install(argparse.Namespace(), R(), root=tmp_path)
+    assert ran == []  # no daemon there before: nothing to load
+    plist.write_bytes(b"x")
+    with pytest.raises(RuntimeError):
+        im.install(argparse.Namespace(), R(), root=tmp_path)
+    assert ran == [["launchctl", "bootstrap", "system", str(plist)]]
+    inst.write_bytes(b"x")
+    ran.clear()
+    with pytest.raises(RuntimeError):
+        im.install(argparse.Namespace(), R(), root=tmp_path)
+    assert ran == [["launchctl", "bootstrap", "system", str(inst)], ["launchctl", "bootstrap", "system", str(plist)]]

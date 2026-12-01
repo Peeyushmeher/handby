@@ -27,6 +27,7 @@ body:not([data-scr=talk]) #ttl::before{content:"";display:inline-block;width:.62
 /* O-0208: one page, one screen at a time (#talk, #settings, #settings/<id>, #setup). The router adds body.r: if the
    script fails, nothing is hidden and the old long page shows (review edit 17). */
 body.r #talk:not(.scr-on),body.r #settings:not(.scr-on),body.r main>:not(.scr-on),body.r #permissions:not(.scr-on),body.r #phones:not(.scr-on){display:none}
+#computer[hidden],#row-computer[hidden]{display:none}#comp li{flex-wrap:wrap}#comp .acts{display:flex;gap:8px;flex-wrap:wrap}
 body[data-scr=talk] main,body[data-scr=settings] main{display:none}
 body[data-scr=talk] #ttl,body.r main>section>h2{position:absolute;left:-9999px}
 body[data-scr=talk] #kpill,body[data-scr=sec] #gear,body[data-scr=settings] #gear{display:none}
@@ -91,8 +92,8 @@ button.rc:focus-visible{outline:none}button.rc:focus-visible i{outline:3px solid
 button[data-agent]:disabled{display:none}
 a{color:var(--link)}
 main{max-width:960px;margin:0 auto;padding:16px 20px 40px;display:grid;gap:16px}
-/* the Setup screen (no phone paired yet): the 3 phone steps first, then Claude sign-in and Status only if they need you */
-body[data-scr=setup] #phones{order:-1}body[data-scr=setup] #showall{order:9;text-align:center;margin:0}
+/* the Setup screen (no phone paired yet): the 3 phone steps first, then the AI's sign-in and Status only if they need you */
+body[data-scr=setup] #computer{order:-2}body[data-scr=setup] #phones{order:-1}body[data-scr=setup] #showall{order:9;text-align:center;margin:0}
 body[data-scr=setup] #status:not(.need){display:none}
 #phones{background:none;border:0;padding:0;display:grid;gap:12px}
 .stp{display:grid;grid-template-columns:40px 1fr auto;gap:16px;align-items:center;padding:16px 20px;background:var(--card);border:1px solid var(--line);border-radius:22px}
@@ -153,7 +154,7 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mut);font-size:14px}
   <p id="herot" class="title" aria-live="polite">Checking…</p><p id="herod" class="det" aria-live="polite"></p>
   <div id="vcard" class="reply" hidden><h2 class="lbl">Last reply</h2><p id="vreply" aria-live="polite"></p></div>
   <a id="apban" class="banner" href="#settings/permissions" hidden><b id="apbant"></b><span class="mut">Face ID on your phone, or Refuse here</span><span class="sp"></span><span class="mut">Open &rsaquo;</span></a>
-  <p id="vpcoff" class="det" hidden>Talking on this computer is off. To turn it on, add <code>"pc_voice": true</code> to <code>config.json</code> in your {{app}} folder, then run <code>{{slug}} restart</code>.</p></div>
+  <p id="vpcoff" class="det" hidden>Talking on this computer is off. <button id="vpcon" type="button">Turn on talking here</button></p></div>
  <div class="ctl">
   <button id="vmic" type="button" class="rc" aria-pressed="false" hidden><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></i><span id="vmicl">Talk here</span></button>
   <button id="vtake" type="button" class="rc" hidden><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></i>Take over</button>
@@ -167,6 +168,7 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mut);font-size:14px}
   <a id="row-phones" href="#settings/phones"><span class="dot o" aria-hidden="true"></span>Phones &amp; setup<span class="v"></span></a>
   <a id="row-agent" href="#settings/agent"><span class="dot o" aria-hidden="true"></span>Agent<span class="v"></span></a></div>
  <p class="gl">Safety</p><div class="grp">
+  <a id="row-computer" href="#settings/computer" hidden><span class="dot o" aria-hidden="true"></span>Allow computer control<span class="v"></span></a>
   <a id="row-permissions" href="#settings/permissions"><span class="dot o" aria-hidden="true"></span>Permissions<span class="v"></span></a></div>
  <p class="gl">More</p><div class="grp">
   <a id="row-teach" href="#settings/teach"><span class="dot o" aria-hidden="true"></span>Teach it once<span class="v"></span></a>
@@ -180,6 +182,10 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mut);font-size:14px}
 <form id="dgform" class="row"><label for="dg">Deepgram API key <span class="mut">(speech-to-text: <a href="{{deepgram}}" target="_blank" rel="noopener">make a free key</a>, then paste it here)</span></label>
 <input id="dg" type="password" autocomplete="off" spellcheck="false" >
 <button type="submit" class="ghost">Save key</button></form></section>
+
+<section id="computer" aria-labelledby="h-co" hidden><h2 id="h-co">Allow computer control</h2>
+<p class="mut" id="compnote"></p><ul class="st" id="comp"></ul>
+<p class="mut" id="compwarn"></p></section>
 
 <section id="phones" aria-labelledby="h-ph"><h2 id="h-ph">Phones</h2>
 <div class="stp"><span class="step">1</span><div><b>Tailscale</b> <span class="mut">lets your phone reach this PC safely from anywhere, not just on home Wi-Fi. Scan, install (<a href="{{tailscale}}" target="_blank" rel="noopener">App Store</a>), log in with the same account as this PC.</span></div><div class="qrs">{{qr_tailscale}}</div></div>
@@ -203,7 +209,7 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mut);font-size:14px}
 <p class="mut">Same as Stop on the phone or saying "stop stop stop": the agent is stopped, every waiting approval is refused, and nothing new is approved until you resume.</p></div>
 <div class="pc"><h3>Computer control</h3>
 <div class="row" style="margin-top:0"><span id="dkst" class="off">Off</span><button id="dkbtn" type="button" class="ghost">Turn on</button></div>
-<p class="mut" id="dknote">Lets the agent see the screen and use the mouse, keyboard, apps and browser (Mac only). Turning it on needs Face ID on your phone once; after that only payments, password fills and big risky actions ask again. Stop halts it at once. Only this page can turn it on.</p></div>
+<p class="mut" id="dknote">Lets the agent see the screen and use the mouse, keyboard, apps and browser (Mac or Windows). Turning it on needs Face ID on your phone once; after that only payments, password fills and big risky actions ask again. Stop halts it at once. Only this page can turn it on.</p></div>
 <div class="pc"><h3>Admin actions by voice</h3>
 <div class="row" style="margin-top:0"><span class="off" id="admin">off</span></div>
 <p class="mut">Install apps for all users, change system settings. Off until the phone-signed approval is wired to the admin helper.</p></div>
@@ -225,9 +231,9 @@ details{margin-top:10px}summary{cursor:pointer;color:var(--mut);font-size:14px}
 <table id="audit"><thead></thead><tbody></tbody></table>
 <div class="row" style="margin-top:8px"><button id="auditmore" type="button" class="ghost" hidden>Show more</button></div></div></section>
 
-<section id="claudein" aria-labelledby="h-ci" hidden><h2 id="h-ci">Sign in to Claude</h2>
-<p>Your AI (Claude Code) is installed but not signed in yet. Click the button: a browser window opens, sign in with your Claude account (Pro or Max), then come back here.</p>
-<div class="row"><button id="claudebtn" type="button">Sign in to Claude</button></div></section>
+<section id="claudein" aria-labelledby="h-ci" hidden><h2 id="h-ci">Sign in to your AI</h2>
+<p>Your AI (<span class="agentname">Claude Code</span>) is installed but not signed in yet. Click the button: a browser window opens, sign in with your <span class="agentacct">Claude or ChatGPT</span> account, then come back here.</p>
+<div class="row"><button id="claudebtn" type="button">Sign in</button></div></section>
 
 <section id="teach" aria-labelledby="h-te"><h2 id="h-te">Teach it once</h2>
 <p id="recbanner" class="paired" hidden>● Recording the screen</p>
@@ -281,8 +287,8 @@ function takeHash(){
  H['X-Handby-Token']=TOK;
  if(m||sec){const r=sec&&ROUTES['settings/'+sec]?'settings/'+sec:'';history.replaceState(null,'',location.pathname+(r?'#'+r:''))}}
 // --- screens (O-0208). A route is only ever a key of this table, never a selector built from the URL. ---
-const SECS=['status','phones','agent','permissions','teach','calls','uninstall'];
-const ROUTES={talk:['talk'],settings:['settings'],setup:['phones','claudein','status','showall']};
+const SECS=['computer','status','phones','agent','permissions','teach','calls','uninstall'];
+const ROUTES={talk:['talk'],settings:['settings'],setup:['computer','phones','claudein','status','showall']};
 SECS.forEach(x=>ROUTES['settings/'+x]=[x]);
 let cur=null,devs=null;  // devs: how many phones are paired (null = not known yet)
 function show(r){cur=r;const b=document.body;b.classList.add('r');
@@ -343,7 +349,7 @@ async function load(){let d;try{const r=await fetch('/setup/status',{headers:H})
  $('#agents').innerHTML=d.agents.map(a=>li(a.found,`<b>${esc(a.preset)}</b> <span class="mut">${esc(a.status)}${a.found?'':' · not installed'}</span>`,
    a.preset===d.agent_now.preset?'<span class="mut">in use</span>':`<button class="ghost" data-agent="${esc(a.preset)}" ${a.found?'':'disabled'}>Use this</button>`)).join('');
  $('#admin').textContent=cap(d.permissions.admin_actions);
- perms(d);}
+ perms(d);comp(d);}
 const TN={0:'Auto',1:'Voice yes',2:'Phone (Face ID)',3:'Computer only'};
 let tiersDirty=false,stopped=false,flipAt=0,live=false,dkOn=false,auditAll=false;
 // Settings list rows: a dot and a short value (the same /setup/status poll)
@@ -372,9 +378,34 @@ function teach(d){const l=d.learn;if(!l)return;row('teach',null,l.recording?'Rec
  $('#recbanner').textContent=l.recording?(l.paused?'❚❚ Paused: ':'● Recording the screen: ')+l.recording:'';
  $('#teachbtn').textContent=l.recording?'I\'m done':'Start watching';$('#tname').disabled=!!l.recording;
  $('#skills').innerHTML=l.skills.length?l.skills.map(k=>li(true,`<b>${esc(k.name)}</b> <span class="mut">${esc(k.demos)} demo${k.demos==1?'':'s'} · <code>${esc(k.skill)}</code></span>`,`<button class="ghost" data-forget="${esc(k.skill)}">Delete</button>`)).join(''):li(null,'Nothing learned yet')}
-function perms(d){$('#claudein').hidden=d.claude_signed_in!==false;teach(d);if(d.cards)$('#cards').innerHTML=d.cards.length?d.cards.map(c=>li(true,`Card ending <b>${esc(c.last4)}</b> · expires ${esc(c.exp)}`,`<button class="ghost" data-card="${esc(c.last4)}">Remove</button>`)).join(''):li(null,'No card saved here');
+// O-0220: one row per OS permission, each with a live check. The buttons only open a pane or raise a prompt that a
+// person answers; nothing here turns computer control on (that stays Face ID in Settings › Permissions).
+function comp(d){const p=d.perms;$('#computer').hidden=!p;$('#row-computer').hidden=!p;if(!p)return;
+ const B=(a,t)=>`<button type="button" class="ghost" ${a}>${t}</button>`,ask=(w,x='')=>B(`data-perm="${w}"${x}`,'Ask'),pane=w=>B(`data-pane="${w}"`,'Open settings');
+ const acts=(...a)=>`<span class="acts">${a.join('')}</span>`,wait='<span class="mut">Waiting for your answer…</span>',busy=k=>(p.busy||[]).includes(k);
+ const r=(ok,t,why,a='')=>li(ok,`<b>${t}</b><br><span class="mut">${why}</span>`,a);let rows=[];
+ if(p.platform==='darwin'){
+  rows.push(r(p.accessibility,'Accessibility','Lets it click and type. Ask, then switch it on in the list (your Mac password or Touch ID).',p.accessibility?'':acts(ask('accessibility'),pane('accessibility'))));
+  rows.push(r(p.screen,'Screen &amp; System Audio Recording','Lets it see the screen. Ask, switch it on, then Restart {{app}} so it takes effect.',
+   p.screen?'':acts(p.asked_screen?B('id="permrestart"','Restart {{app}}'):ask('screen'),pane('screen'))));
+  if(p.screen)rows.push(r(p.screenshot?true:p.screenshot===false?false:null,'Screenshot test','Takes one screenshot and deletes it. If macOS asks to "bypass the private window picker", click Allow (it asks again about once a month).',busy('screenshot')?wait:acts(B('data-perm="screenshot"','Test'))));
+  for(const a of p.automation)rows.push(r(a.state==='ok','Control '+esc(a.name),
+   a.state==='denied'?'Turned off: switch it on under Automation.':'Ask, then click OK in the box macOS shows.'+(a.bundle==='com.apple.systemevents'?'':' '+esc(a.name)+' opens once.'),
+   a.state==='ok'?'':busy('ae:'+a.bundle)?wait:acts(a.state==='denied'?pane('automation'):ask('automation',` data-bundle="${esc(a.bundle)}"`))));
+  rows.push(r(p.files?true:p.files===false?false:null,'Desktop, Documents, Downloads','So it can open your files without a box popping up mid-task. Ask, then OK for each folder.',busy('files')?wait:acts(ask('files'),p.files===false?pane('files'):'')));
+  rows.push(r(null,'App Management (optional)','Only to update or delete other apps. macOS has no check or request for it: open the list, click +, and add the same app you allowed above.',acts(pane('app_mgmt'))));
+  $('#compnote').textContent=p.unknown?"Couldn't check these just now; trying again.":p.ready?'All set. Next: pair your phone.':'Do this once, now, at this Mac: macOS only lets a person allow these, so nothing asks later in the middle of a task.';
+  $('#compwarn').textContent='Allowing these does not turn computer control on: you do that in Settings › Permissions with Face ID on your phone, and Stop halts it. But the permissions work from the moment you allow them, and the AI runs as this app, so a misbehaving AI could use them without asking. Full Disk Access is not needed.'}
+ else{
+  rows.push(r(p.helper,'Safety helper',"Runs as its own user, so the AI agent can't undo its own safety checks.",p.helper?'':'<span class="mut">Run the installer again</span>'));
+  rows.push(r(p.admin_service,'Admin installs','The agent installs an app for all users after a Face ID yes on your phone, with no admin prompt.'+(p.admin_service?'':` To add it, run the installer again with -AdminInstall: <code>${esc(p.install_cmd)}</code>`)));
+  if(p.admin_service)rows.push(r(null,'Pair for admin installs',`Once, at this PC: run <code>${esc(p.pair_cmd)}</code> in a terminal, click Yes on the admin prompt, scan its code with your iPhone and type yes. That pairs your phone and lets it approve installs. This page can't check it.`));
+  rows.push(r(null,'Computer control','Mac only for now.'));
+  $('#compnote').textContent=p.ready?'All set.':'Do this once, now, at this PC: Windows only lets a person click its admin prompts.';$('#compwarn').textContent=''}
+ $('#comp').innerHTML=rows.join('');row('computer',!!p.ready,p.ready?'All set':'Needs you')}
+function perms(d){$('#claudein').hidden=d.agent_signed_in!==false;if(d.agent_label){const chat=/ChatGPT/.test(d.agent_label);document.querySelectorAll('.agentname').forEach(e=>e.textContent=d.agent_label);document.querySelectorAll('.agentacct').forEach(e=>e.textContent=chat?'ChatGPT':'Claude (Pro or Max)');$('#claudebtn').textContent=chat?'Sign in to ChatGPT':'Sign in to Claude'}teach(d);if(d.cards)$('#cards').innerHTML=d.cards.length?d.cards.map(c=>li(true,`Card ending <b>${esc(c.last4)}</b> · expires ${esc(c.exp)}`,`<button class="ghost" data-card="${esc(c.last4)}">Remove</button>`)).join(''):li(null,'No card saved here');
  if(d.buy_caps&&!capsShown){capsShown=true;$('#capo').value=d.buy_caps.per_order||'';$('#capd').value=d.buy_caps.per_day||''}
- const k=d.desktop;if(k){dkOn=k.enabled;$('#dkst').textContent=!k.available?'Mac only':k.enabled?'On':'Off';
+ const k=d.desktop;if(k){dkOn=k.enabled;$('#dkst').textContent=!k.available?'Not on this computer':k.enabled?'On':'Off';
   $('#dkst').className='off'+(k.enabled?' on':'');$('#dkbtn').textContent=k.enabled?'Turn off':'Turn on';$('#dkbtn').disabled=!k.available&&!k.enabled}
  if(!!d.stopped!==stopped){stopped=!!d.stopped;flipAt=Date.now()}$('#ks').textContent=stopped?'Stopped':'Running';$('#ks').className='off'+(stopped?' on':'');
  stopUI();const np=d.approvals?d.approvals.pending.length:0;
@@ -408,7 +439,12 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   else if(b.dataset.deny){await post('/setup/approvals/deny',{id:b.dataset.deny});say('Refused.')}
   else if(b.id==='dkbtn'){if(!dkOn&&!confirm('Let the agent control this computer (screen, mouse, keyboard, apps, browser) until you turn it off?'))return;
    if(!dkOn)say('Approve on your phone with Face ID…');const r=await post('/setup/desktop',{enabled:!dkOn});
-   say(dkOn?'Computer control is off.':r.enabled?'Computer control is on. macOS will ask for Screen Recording and Accessibility the first time.':'Not turned on: '+(r.reason||r.decision))}
+   say(dkOn?'Computer control is off.':r.enabled?'Computer control is on. Anything still red under Settings › Allow computer control needs you here first.':'Not turned on: '+(r.reason||r.decision))}
+  else if(b.dataset.perm){await post('/setup/perms',{ask:b.dataset.perm,bundle:b.dataset.bundle||''});
+   say(b.dataset.perm==='screen'?'Switch it on in the list that opens, then click Restart {{app}}.':'Answer the box macOS shows (it can be behind this window).')}
+  else if(b.dataset.pane){await post('/setup/perms',{open:b.dataset.pane});say('System Settings is open: switch it on there (your Mac password or Touch ID).')}
+  else if(b.id==='permrestart'){await post('/setup/restart');say('Restarting {{app}}: this page comes back in a few seconds.');setTimeout(load,6000);return}
+  else if(b.id==='vpcon'){await post('/setup/pc-voice',{});say('Turning on talking here: {{app}} restarts, give it a few seconds.')}
   else if(b.id==='claudebtn'){await post('/setup/agent-login',{});say('A browser window is opening: sign in there, then come back.')}
   else if(b.dataset.forget){if(!confirm('Delete what it learned for '+b.dataset.forget+', and its recordings?'))return;await post('/learn',{action:'forget',skill:b.dataset.forget});say('Deleted.')}
   else if(b.dataset.card){if(!confirm('Remove the card ending '+b.dataset.card+' from this computer?'))return;await post('/setup/card',{remove:b.dataset.card});say('Card removed.')}
