@@ -345,7 +345,7 @@ console.log(JSON.stringify(out));
     assert "does not turn computer control on" in o["warn"] and "misbehaving" in o["warn"]
     assert "data-perm" not in o["macok"].replace('data-perm="screenshot"', "").replace('data-perm="files"', "")
     assert 'data-perm="screenshot"' in o["macok"] and o["macnote"].startswith("All set")
-    assert "-AdminInstall" in o["win"] and "admin pair" not in o["win"] and "Mac only" in o["win"]
+    assert "-AdminInstall" in o["win"] and "admin pair" not in o["win"] and "It never clicks Windows admin prompts" in o["win"] and "Mac only" not in o["win"]
     assert "handby admin pair" in o["winok"]
     # nothing on this step turns computer control on: that stays the Face ID switch
     assert "/setup/desktop" not in js[js.index("function comp(d)"):js.index("function perms(d)")]
