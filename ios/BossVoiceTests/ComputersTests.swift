@@ -117,7 +117,7 @@ final class ComputersTests: XCTestCase {
         XCTAssertNotNil(parsePairURL(same))
         XCTAssertTrue(try XCTUnwrap(pairLinkConfirmation(same, book: b)).contains("This replaces your pairing with Desk PC at 192.0.2.10"))
         XCTAssertFalse(try XCTUnwrap(pairLinkConfirmation(other, book: b)).contains("replaces"))
-        XCTAssertEqual(b.replaced(host: "MAC.local", certSHA256: nil)?.deviceID, "real")
+        XCTAssertEqual(b.replaced(host: "192.0.2.10", certSHA256: nil)?.deviceID, "real")
         XCTAssertNil(b.replaced(host: "198.51.100.7", certSHA256: "ff"))
     }
 
