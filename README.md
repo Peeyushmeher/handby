@@ -8,8 +8,8 @@
 
 <table align="center">
 <tr>
-<td align="center"><h3><a href="https://github.com/Peeyushmeher/handby/releases/download/v0.1.9/handby-v0.1.9.zip">Download for Windows</a></h3><sub>handby-v0.1.9.zip · unzip, double-click <b>Install Handby</b></sub><br><sub>SHA-256 <code>3a931c69edb5cb5ac40e734c44ae90cb32d23b30eb9b433f2795d1da1d67dd4b</code></sub></td>
-<td align="center"><h3><a href="https://github.com/Peeyushmeher/handby/releases/download/v0.1.9/Handby-0.1.9.pkg">Download for Mac</a></h3><sub>Handby-0.1.9.pkg · notarized installer</sub><br><sub>SHA-256 <code>d2b27efd3403289f5604f4e775c29499ce32a134f6f94b8d8638c7dea371a468</code></sub></td>
+<td align="center"><h3><a href="https://github.com/Peeyushmeher/handby/releases/download/v0.1.9/handby-v0.1.9.zip">Download for Windows</a></h3><sub>handby-v0.1.9.zip · unzip, double-click <b>Install Handby</b></sub><br><sub>SHA-256 <code>8e1bbd50da443e43ad59a472d95ac11448eea7fcc5549209070062be912cb04c</code></sub></td>
+<td align="center"><h3><a href="https://github.com/Peeyushmeher/handby/releases/download/v0.1.9/Handby-0.1.9.pkg">Download for Mac</a></h3><sub>Handby-0.1.9.pkg · notarized installer</sub><br><sub>SHA-256 <code>56138f2a8d38f73c591131ce2c877bfd4d5f85c991f32634c077f82390c553c4</code></sub></td>
 </tr>
 </table>
 
@@ -68,7 +68,7 @@ works for 10 minutes.
 
 ### 1. Download and install
 
-**Windows:** [Download for Windows](https://github.com/Peeyushmeher/handby/releases/download/v0.1.9/handby-v0.1.9.zip) (handby-v0.1.9.zip, SHA-256 `3a931c69edb5cb5ac40e734c44ae90cb32d23b30eb9b433f2795d1da1d67dd4b`).
+**Windows:** [Download for Windows](https://github.com/Peeyushmeher/handby/releases/download/v0.1.9/handby-v0.1.9.zip) (handby-v0.1.9.zip, SHA-256 `8e1bbd50da443e43ad59a472d95ac11448eea7fcc5549209070062be912cb04c`).
 
 1. Unzip it, open the folder and double-click **Install Handby** (Install Handby.cmd). It is not signed yet, so
    Windows may ask "Do you want to run this file?": click **Run**.
@@ -76,7 +76,7 @@ works for 10 minutes.
    login.
 3. Near the end, one admin (UAC) prompt adds the safety helper: click **Yes**.
 
-**Mac:** [Download for Mac](https://github.com/Peeyushmeher/handby/releases/download/v0.1.9/Handby-0.1.9.pkg) (Handby-0.1.9.pkg, notarized, SHA-256 `d2b27efd3403289f5604f4e775c29499ce32a134f6f94b8d8638c7dea371a468`).
+**Mac:** [Download for Mac](https://github.com/Peeyushmeher/handby/releases/download/v0.1.9/Handby-0.1.9.pkg) (Handby-0.1.9.pkg, notarized, SHA-256 `56138f2a8d38f73c591131ce2c877bfd4d5f85c991f32634c077f82390c553c4`).
 
 1. **First**, install [Tailscale](https://tailscale.com/download/mac) and sign in, so it says Connected. The
    installer stops and asks for it otherwise.
@@ -96,7 +96,7 @@ Windows, in PowerShell (not as admin):
 
 ```powershell
 $env:HANDBY_RELEASE_URL = 'https://github.com/Peeyushmeher/handby/releases/download/v0.1.9'
-$env:HANDBY_SHA256 = '3a931c69edb5cb5ac40e734c44ae90cb32d23b30eb9b433f2795d1da1d67dd4b'
+$env:HANDBY_SHA256 = '8e1bbd50da443e43ad59a472d95ac11448eea7fcc5549209070062be912cb04c'
 irm "$env:HANDBY_RELEASE_URL/get.ps1" | iex
 ```
 
@@ -104,7 +104,7 @@ Mac, in Terminal:
 
 ```sh
 export HANDBY_RELEASE_URL=https://github.com/Peeyushmeher/handby/releases/download/v0.1.9
-export HANDBY_SHA256=3a931c69edb5cb5ac40e734c44ae90cb32d23b30eb9b433f2795d1da1d67dd4b
+export HANDBY_SHA256=8e1bbd50da443e43ad59a472d95ac11448eea7fcc5549209070062be912cb04c
 curl -fsSL "$HANDBY_RELEASE_URL/get.sh" | sh
 ```
 
