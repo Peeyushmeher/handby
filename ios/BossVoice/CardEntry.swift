@@ -4,7 +4,7 @@ import SwiftUI
 /// O-0187: type a card for ONE purchase, straight to the computer's safety helper over the pinned HTTPS (the relay
 /// and the agent never see it). Never spoken (speech-to-text is AI-visible). Number and security code are
 /// SecureFields: iOS uses its own keyboard there (no third-party keyboard, no dictation). Nothing is written to the
-/// phone; the fields are cleared on send and on close. Mac computers with the safety helper only, for now.
+/// phone; the fields are cleared on send and on close. Computers with the safety helper only.
 
 /// Luhn check, digits only (spaces and dashes ignored).
 func cardLuhnOK(_ raw: String) -> Bool {

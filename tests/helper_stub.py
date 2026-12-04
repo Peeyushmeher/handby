@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
+import json
 import re
 import secrets
 import time
@@ -70,6 +71,8 @@ class HelperStub:
         self.ledger_rows: list[dict] = []
         self.cards: dict[str, dict] = {}
         self.released: set[tuple[str, str]] = set()
+        self.values: dict[str, dict] = {}        # PLAN-pay2: approval id -> {kind, site, value}
+        self.profile: dict = {}
         self.audit: list[dict] = []
         self.events_list: list[dict] = []
         self.kicked: list[str] = []
@@ -327,6 +330,7 @@ class HelperStub:
 
     def m_stop(self, why: str = "stop"):
         self.stopped = True
+        self.values.clear()
         n = 0
         for a in self.approvals.values():
             if a["decision"] == "pending":
@@ -458,6 +462,46 @@ class HelperStub:
         self._audit("card_release", field=field, card=a["params"]["card"], payment_id=payment_id)
         return {"value": {"number": c["number"], "expiry": c["exp"], "name": c["name"]}[field],
                 "card": a["params"]["card"], "site": a["params"].get("site", "")}
+
+    # ---- PLAN-pay2 phone value (same semantics as Core, minus the gate and the clocks) ----
+    def m_value_ask(self, kind: str, site: str, payment_id: str = ""):
+        if kind not in api.VALUE_KINDS:
+            raise HelperError("bad_request", f"kind {'|'.join(api.VALUE_KINDS)}")
+        site = site.strip().lower().removeprefix("www.")
+        params = {"kind": kind, "site": site}
+        if kind == "cvv":
+            a = self.approvals.get(payment_id)
+            if not (a and a["kind"] == "payment" and a["decision"] == "approved" and a["verified"]):
+                raise HelperError("needs_approval", "the security code needs a Face ID-approved payment")
+            if a["params"].get("site") != site:
+                raise HelperError("bad_request", "that payment was for another website")
+            params["payment_id"] = payment_id
+        r = self._create("credential_fill", params, f"Send {kind} to {site}?", None)
+        if r.get("decision") == "pending":
+            self.values[r["id"]] = {"kind": kind, "site": site, "value": None}
+        return r
+
+    def phone_value(self, rid: str, value, save: bool = False, device_id: str | None = None) -> dict:
+        """Test shortcut: the phone's signed yes plus the typed value, as POST /value does."""
+        self.approve(rid, device_id)
+        self.values[rid]["value"] = value
+        if save:
+            self.profile.update(value if isinstance(value, dict) else {"email": value})
+        return {"ok": True}
+
+    def m_value_release(self, id: str):
+        v, a = self.values.get(id), self.approvals.get(id)
+        if not (v and a and v["value"] is not None and a["decision"] == "approved" and a["verified"]
+                and a.get("tier", 2) >= 2 and not a["used"]):
+            raise HelperError("needs_approval", "nothing was approved and typed on the phone for that id")
+        signed = json.loads(a["payload"])["params"]
+        if signed.get("site") != v["site"] or signed.get("kind") != v["kind"]:
+            raise HelperError("needs_approval", "the approved request doesn't match")
+        del self.values[id]
+        a["used"] = True
+        self._audit("value_release", id=id, kind=v["kind"], site=v["site"])
+        return {"kind": v["kind"], "site": v["site"],
+                "value": {"email": v["value"]} if v["kind"] == "email" and isinstance(v["value"], str) else v["value"]}
 
     def m_audit_write(self, event: str, fields: dict | None = None):
         return {"seq": self._audit(event, src="relay", **(fields or {}))}

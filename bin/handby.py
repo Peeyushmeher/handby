@@ -1470,6 +1470,11 @@ def parser() -> argparse.ArgumentParser:
     by.add_argument("rest", nargs=argparse.REMAINDER)
     cd = sub.add_parser("card", help="type the saved card after a Face ID payment", add_help=False)
     cd.add_argument("rest", nargs=argparse.REMAINDER)
+    sc = sub.add_parser("secret", help="type a password / one-time code / card security code you enter on the phone",
+                        add_help=False)
+    sc.add_argument("rest", nargs=argparse.REMAINDER)
+    pf = sub.add_parser("profile", help="ask the phone for your address or email", add_help=False)
+    pf.add_argument("rest", nargs=argparse.REMAINDER)
     le = sub.add_parser("learn", help="teach a task once: it watches, asks why, then does it alone",
                         add_help=False)
     le.add_argument("rest", nargs=argparse.REMAINDER)
@@ -1710,6 +1715,11 @@ def cmd_card(a) -> int:
     return card.cli(a.rest)
 
 
+def cmd_secret(a) -> int:
+    from relay import secret
+    return secret.cli(a.rest, a.cmd)
+
+
 def cmd_learn(a) -> int:
     from relay import learn
     return learn.cli(a.rest)
@@ -1725,7 +1735,7 @@ def main(argv: list[str] | None = None) -> int:
     cmds = {"init": cmd_init, "pair": cmd_pair, "up": cmd_up, "restart": cmd_restart, "status": cmd_status,
             "doctor": cmd_doctor, "key": cmd_key, "devices": cmd_devices, "revoke": cmd_revoke,
             "speak": cmd_speak, "show": cmd_show, "uninstall": cmd_uninstall,
-            "ask": cmd_ask, "control": cmd_control, "buy": cmd_buy, "card": cmd_card, "learn": cmd_learn,
+            "ask": cmd_ask, "control": cmd_control, "buy": cmd_buy, "card": cmd_card, "secret": cmd_secret, "profile": cmd_secret, "learn": cmd_learn,
             "setup-agent": cmd_setup_agent, "helper": cmd_helper, "admin": cmd_admin,
             "migrate-user": cmd_migrate_user, "agent": cmd_agent, "recovery": cmd_recovery}
     try:

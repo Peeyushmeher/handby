@@ -9,6 +9,14 @@ struct ApprovalSheet: View {
     @State private var readToEnd = false  // O-0222: set when the end of the card scrolled into view
 
     var body: some View {
+        if card.action == "credential_fill" {  // PLAN-pay2: typed on the phone, posted to the helper (not LiveKit)
+            ValueEntryView(center: center, card: card)
+        } else {
+            generic
+        }
+    }
+
+    private var generic: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Image(systemName: card.action.hasPrefix("payment") ? "creditcard" : "checkmark.shield")

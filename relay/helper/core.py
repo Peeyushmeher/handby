@@ -252,8 +252,10 @@ def forget_inprocess_cards(data: Path, keyring_store=None) -> tuple[int, int]:
     """hb-win-test B7: `uninstall --purge` in in-process mode: delete the helper's cards from the OS keyring.
     Returns (deleted, failed); "not there" counts as deleted."""
     try:
-        cards = store.read_json(Path(data) / "cards.json", {})
-    except (OSError, ValueError):
+        cards = store.read_sealed_json(Path(data) / "cards.json", {}, Path(data) / "seal.key")
+    except ValueError:  # L1: can't read the list, so we can't say the keyring is clean: report one failure
+        return 0, 1
+    except OSError:
         return 0, 0
     cards = cards if isinstance(cards, dict) else {}
     kr = keyring_store
@@ -292,9 +294,14 @@ class Core:
         self.seq = 0
         self.once_cards: dict[str, dict] = {}   # O-0187: last4 -> phone card (never on disk)
         self.card_nonces: dict[str, tuple[str, float]] = {}  # nonce -> (device_id, expires)
+        self.values: dict[str, dict] = {}       # PLAN-pay2: approval id -> phone-typed value (RAM only, never saved)
         self.boot = secrets.token_hex(8)  # al-fable-2 #9: lets the relay tell a restart from a quiet helper
         self.audit = Audit(self.data / "audit.log")
         self.state_path, self.cards_path = self.data / "state.json", self.data / "cards.json"
+        # P2: AES-GCM key file for the Mac (Windows uses DPAPI, no key file). The installer should pass a path
+        # outside the data dir (the root-owned code folder's run side); the data dir is the fallback.
+        self.cards_error = ""  # M1: "unreadable" while status can't open cards.json
+        self.seal_key = Path(self.cfg.get("seal_key_path") or self.data / "seal.key")
         try:
             st = store.read_json(self.state_path, None)
             if st is not None and not isinstance(st, dict):
@@ -307,6 +314,11 @@ class Core:
             self.audit.write("state_broken", reason=str(e)[:200])
         self.st = self._fill(st or {"stopped": False})
         self._scrub_plaintext_cards()
+        for read in (self._cards, self._profile):  # M2: an old plain file is sealed now, in every mode
+            try:
+                read()
+            except (OSError, ValueError) as e:
+                log.error("%s unreadable at start (%s)", read.__name__, e)
         if "lk" not in self.st and not self.cfg.get("lk_api_key"):
             self.st["lk"] = {"key": "API" + secrets.token_hex(6), "secret": secrets.token_urlsafe(32)}
             self._save()
@@ -477,7 +489,11 @@ class Core:
     def _scrub_plaintext_cards(self) -> None:
         if self.cfg.get("mode") != "inprocess" or not self.cards_path.exists():
             return
-        cards = self._cards()
+        try:
+            cards = self._cards()
+        except ValueError as e:  # unreadable sealed file: leave it for a person, nothing to scrub
+            log.error("cards.json unreadable (%s)", e)
+            return
         if not any("number" in c for c in cards.values() if isinstance(c, dict)):
             return
         for last4, c in cards.items():
@@ -488,15 +504,30 @@ class Core:
                 except Exception as e:
                     log.error("card ending %s: keyring unavailable (%s): plaintext number wiped, add it again", last4, e)
                 cards[last4] = {"exp": c.get("exp", "")}
-        store.write_json(self.cards_path, cards)
+        self._cards_save(cards)
         self.audit.write("card_plaintext_wiped", cards=len(cards))
 
     def _cards(self) -> dict:
+        # PLAN-pay2 P2: sealed on disk. A broken / wrong-key file raises ValueError: never a silent empty list
+        # (the next add would overwrite the real cards). status / add / remove surface it as a helper error.
+        d = store.read_sealed_json(self.cards_path, {}, self.seal_key)
+        if not isinstance(d, dict):
+            raise ValueError("cards file is not an object")
+        return d
+
+    def _cards_or_empty(self) -> dict:
+        """M1: status must stay up when cards.json is unreadable (the relay halts and pairing breaks otherwise).
+        card add / remove / release still fail closed through _cards()."""
+        self.cards_error = ""
         try:
-            d = store.read_json(self.cards_path, {})
-        except ValueError:
-            d = {}
-        return d if isinstance(d, dict) else {}
+            return self._cards()
+        except (OSError, ValueError) as e:
+            self.cards_error = "unreadable"
+            log.error("cards.json unreadable (%s)", e)
+            return {}
+
+    def _cards_save(self, cards: dict) -> None:
+        store.write_sealed_json(self.cards_path, cards, self.seal_key)
 
     def _cert_fp(self) -> str:
         if self.cfg.get("cert_fp"):
@@ -526,10 +557,11 @@ class Core:
                              "key_sha256": hashlib.sha256(base64.b64decode(d["key"]["pub"])).hexdigest()
                              if d.get("key") else ""} for d in self.st["devices"].values()],
                 "policy": self.m_policy_get(), "caps": dict(self.st["caps"]),
-                "cards": [{"last4": k, "exp": c["exp"]} for k, c in sorted(self._cards().items())]
+                "cards": [{"last4": k, "exp": c["exp"]} for k, c in sorted(self._cards_or_empty().items())]
                 + [{"last4": k, "exp": c["exp"], "once": True, "until": int(c["until"])}
                    for k, c in sorted(self._once().items())],
                 "phone_card": self.st["phone_card"],
+                **({"cards_error": self.cards_error} if self.cards_error else {}),
                 "pending": [{k: a[k] for k in ("id", "action", "tier", "summary", "params", "expires_at")}
                             for a in self.st["approvals"].values()
                             if a["decision"] == "pending" and a["expires_at"] >= now],
@@ -721,6 +753,7 @@ class Core:
                 a["used"] = True  # review S3: a proof signed before Stop is void after it
         self.once_cards.clear()  # O-0187: Stop forgets every card typed on the phone
         self.card_nonces.clear()
+        self.values.clear()      # and every value typed on it
         self.audit.write("kill_switch", on=True, why=why[:100], denied=n, by=self.role)
         self._event("stopped", why=why[:100])
         return {"stopped": True, "denied": n}
@@ -899,7 +932,7 @@ class Core:
                                             "install the safety helper, or use the shop's saved card") from None
             row = {"exp": m.group(0)}
         cards[num[-4:]] = row
-        store.write_json(self.cards_path, cards)
+        self._cards_save(cards)
         self.audit.write("card_added", last4=num[-4:], by=self.role)
         return {"last4": num[-4:], "exp": m.group(0)}
 
@@ -908,7 +941,7 @@ class Core:
         if cards.pop(last4, None) is None:
             raise HelperError("not_found", "no such card")
         self._vault_forget(last4)
-        store.write_json(self.cards_path, cards)
+        self._cards_save(cards)
         self.audit.write("card_removed", last4=last4, by=self.role)
         return {}
 
@@ -992,8 +1025,11 @@ class Core:
     def m_admin_wipe(self, purge: bool = False):
         """Uninstall. purge: delete the card, keys, audit and cert. Without purge the data stays for a reinstall."""
         if purge:
-            for last4 in list(self._cards()):
-                self._vault_forget(last4)
+            try:
+                for last4 in list(self._cards()):
+                    self._vault_forget(last4)
+            except (OSError, ValueError) as e:  # L2: wipe the folder anyway
+                log.error("purge: cards.json unreadable (%s): keyring cards may remain", e)
             for p in self.data.iterdir():
                 shutil.rmtree(p) if p.is_dir() else p.unlink()
             self.st = self._fill({"stopped": False})
@@ -1137,6 +1173,7 @@ class Core:
         self._do_revoke(dev, "removed on the phone")
         self.once_cards.clear()  # one phone per computer: its typed cards go with it
         self.card_nonces.clear()
+        self.values.clear()
         return {"removed": True}
 
     def m_phone_resume(self, secret: str):
@@ -1162,8 +1199,8 @@ class Core:
         """The computer-side conditions (SEC C1: also what the admin pair QR's card=1 vouches for)."""
         if self.cfg.get("mode") not in ("service", "daemon"):
             return "card entry from the phone needs the safety helper installed"
-        if self.cfg.get("platform", sys.platform) != "darwin":
-            return "card entry from the phone works with a Mac only for now"
+        if self.cfg.get("platform", sys.platform) not in ("darwin", "win32"):
+            return "card entry from the phone works with a Mac or Windows PC only for now"
         if self.cfg.get("pair_mode", "lan") != "lan" or not self.cfg.get("cert_fp") or self.st["tls_imported"]:
             return "card entry from the phone needs a same-Wi-Fi pairing made after the safety helper was installed"
         if self.st["stopped"]:
@@ -1175,6 +1212,7 @@ class Core:
         if not enabled:
             self.once_cards.clear()
             self.card_nonces.clear()
+            self.values.clear()
         self.audit.write("phone_card_set", enabled=bool(enabled), by=self.role)
         return {"enabled": bool(enabled)}
 
@@ -1223,3 +1261,137 @@ class Core:
         self.audit.write("card_added", last4=last4, by="phone", device=dev, once=True)
         self._event("card_added", last4=last4, once=True)
         return {"last4": last4, "exp": m.group(0), "until": int(until)}
+
+    # ---- PLAN-pay2: a value typed on the phone (cvv, password, code, address, email): RAM, one release ----
+    def _profile(self) -> dict:
+        return store.read_sealed_json(self.data / "profile.json", {}, self.seal_key)
+
+    def _profile_save(self, fields: dict) -> None:
+        # F2: an email sets email only; an address replaces every old address field (no stale line2) and keeps email
+        old = self._profile()
+        new = {**old, **fields} if set(fields) == {"email"} else {**{k: v for k, v in old.items() if k == "email"}, **fields}
+        store.write_sealed_json(self.data / "profile.json", new, self.seal_key)
+
+    def _open_values(self) -> dict:
+        now = self.clock()
+        for k in [k for k, v in self.values.items() if now > v["until"]]:
+            del self.values[k]
+        return self.values
+
+    def _value_gate(self) -> str:
+        """The one phone paired here, or raise not_found with the phone-card reason (same gate as a phone card)."""
+        dev = next(iter(self.st["devices"]), None)
+        why = "no phone is paired" if dev is None else self._phone_card_refusal(dev)
+        if why:
+            raise HelperError("not_found", why)
+        return dev
+
+    def m_value_ask(self, kind: str, site: str, payment_id: str = ""):
+        if kind not in api.VALUE_KINDS:
+            raise HelperError("bad_request", f"kind {'|'.join(api.VALUE_KINDS)}")
+        site = site.strip().lower().removeprefix("www.")
+        if not SITE_RE.match(site):
+            raise HelperError("bad_request", "site: the website, like amazon.ca")
+        dev = self._value_gate()
+        params = {"kind": kind, "site": site}
+        if kind == "cvv":  # the security code goes only to the site of a payment the phone just approved
+            a = self.st["approvals"].get(payment_id)
+            if not (a and a["kind"] == "payment" and a["decision"] == "approved" and a["verified"] and a["tier"] >= 2):
+                raise HelperError("needs_approval", "the security code needs a Face ID-approved payment: "
+                                                    "run `buy pay` first")
+            if self.clock() - a["decided_at"] > api.CARD_WINDOW_S:
+                raise HelperError("expired", "that payment's approval expired: run `buy pay` again")
+            if a["params"].get("site") != site:
+                raise HelperError("bad_request", "that payment was for another website")
+            params["payment_id"] = payment_id
+        if sum(1 for v in self._open_values().values() if v["dev"] == dev) >= api.VALUE_OPEN_MAX:
+            raise HelperError("conflict", "too many requests open: wait two minutes")
+        what = {"cvv": "your card's security code", "password": "your password", "code": "a one-time code",
+                "address": "your address", "email": "your email"}[kind]
+        r = self._create("credential_fill", params, f"Send {what} to {site}?", None)
+        if r.get("decision") == "pending":
+            self.values[r["id"]] = {"dev": dev, "kind": kind, "site": site, "value": None,
+                                    "until": r["expires_at"]}  # unanswered: gone when the ask expires (F4)
+        return r
+
+    @staticmethod
+    def _clean_value(kind: str, value):
+        """The value for this kind, or HelperError(bad_request) that never repeats it."""
+        bad = HelperError("bad_request", f"that {kind} doesn't look right")
+        ok_chars = lambda t: isinstance(t, str) and t.isprintable()  # noqa: E731
+        if kind == "cvv":
+            if not (isinstance(value, str) and re.fullmatch(r"[0-9]{3,4}", value.strip())):
+                raise bad
+            return value.strip()
+        if kind == "password":
+            if not (ok_chars(value) and 1 <= len(value) <= 256):
+                raise bad
+            return value
+        if kind == "code":
+            if not (ok_chars(value) and re.fullmatch(r"[A-Za-z0-9 -]{4,12}", value.strip())):
+                raise bad
+            return value.strip()
+        if kind == "email":
+            e = value.get("email") if isinstance(value, dict) else value
+            if not (ok_chars(e) and re.fullmatch(r"[^@\s]{1,64}@[^@\s]{1,255}", e.strip()) and len(e.strip()) <= 254):
+                raise bad
+            return {"email": e.strip()}
+        keys = ("name", "line1", "line2", "city", "region", "postal", "country", "phone")  # address
+        if not (isinstance(value, dict) and set(value) <= set(keys)
+                and all(ok_chars(v) and len(v) <= 120 for v in value.values())):
+            raise bad
+        out = {k: v.strip() for k, v in value.items() if v.strip()}
+        if not out.get("line1"):
+            raise bad
+        return out
+
+    def m_phone_value(self, secret: str, id: str, key_id: str, sig: str, value, save: bool = False):  # noqa: A002
+        """The phone's signed yes plus the value, in one post. A bad signature or a repeat stores nothing."""
+        dev = self._granting_phone(secret)
+        self._value_gate_for(dev)
+        v, a = self._open_values().get(id), self.st["approvals"].get(id)
+        if not (v and a and a["action"] == "credential_fill" and v["dev"] == dev):
+            raise HelperError("not_found", "that request is gone: ask again")
+        if v["value"] is not None or a["decision"] != "pending":
+            self.audit.write("value_refused", id=id, device=dev, reason="repeat")
+            raise HelperError("conflict", "that request was already answered")
+        if self.clock() > a["expires_at"]:
+            raise HelperError("bad_request", "that request expired: ask again")
+        clean = self._clean_value(v["kind"], value)
+        if save and v["kind"] not in ("address", "email"):
+            raise HelperError("bad_request", "only an address or email can be saved")
+        r = self.m_approval_respond(id, "approve", device_id=dev, via="phone", sig=sig, key_id=key_id)
+        if r["decision"] != "approved":
+            raise HelperError("denied", "not approved")
+        if save:
+            self._profile_save(clean)  # F3: a failed save raises before the value is kept
+        v["value"], v["until"] = clean, self.clock() + api.VALUE_ONCE_S
+        self._event("approval_decided", id=id, decision="approved", by=r.get("by", ""))  # no value: wakes the relay's ask
+        self.audit.write("value_stored", id=id, kind=v["kind"], site=v["site"], device=dev, saved=bool(save))
+        return {"ok": True}
+
+    def m_value_release(self, id: str):  # noqa: A002
+        if self.st["stopped"]:
+            raise HelperError("stopped", "stopped: resume first")
+        v, a = self._open_values().get(id), self.st["approvals"].get(id)
+        if not (v and a and v["value"] is not None and a["action"] == "credential_fill" and a["decision"] == "approved"
+                and a["verified"] and a["tier"] >= 2 and not a["used"]):  # F1: revoked/stopped yes is void
+            self.audit.write("value_release_refused", id=str(id)[:32])
+            raise HelperError("needs_approval", "nothing was approved and typed on the phone for that id")
+        signed = json.loads(a["payload"])["params"]  # the site and kind the phone showed and Face ID signed
+        if signed.get("site") != v["site"] or signed.get("kind") != v["kind"]:
+            self.audit.write("value_release_refused", id=str(id)[:32], reason="payload")
+            raise HelperError("needs_approval", "the approved request doesn't match")
+        del self.values[id]  # one release
+        a["used"] = True
+        self.audit.write("value_release", id=id, kind=v["kind"], site=v["site"])
+        return {"kind": v["kind"], "site": v["site"], "value": v["value"]}
+
+    def m_phone_profile_get(self, secret: str):
+        self._value_gate_for(self._granting_phone(secret))
+        return {"profile": self._profile()}
+
+    def _value_gate_for(self, dev: str) -> None:
+        why = self._phone_card_refusal(dev)
+        if why:
+            raise HelperError("not_found", why)

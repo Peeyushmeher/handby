@@ -430,6 +430,21 @@ changes them, and the phone is told.
   card for a payment without one. After that payment, the computer side has the number: the relay types it
   into the page, and a hostile agent could read it there. Use a card with a low limit or a virtual card.
 
+**Values typed on the phone (`handby secret fill`, `handby profile ask`):**
+- `handby secret fill cvv|password|code --site S [--payment ID]` and `handby profile ask address|email --site S`
+  make a `credential_fill` approval (floor tier 2: Face ID). The signed payload has the kind and the site; the
+  phone shows the site big. `cvv` also needs a Face ID-approved payment for the same site, under 10 minutes old.
+- On Face ID the phone sends the value to the safety helper over the pinned HTTPS (never LiveKit). The helper
+  checks the signature, keeps the value in memory (120 s, one release, wiped on Stop or restart) and gives it
+  out once. At most 5 open asks per phone. Same gate as the phone card: helper installed, `handby admin
+  phone-card on`, a pairing made with `handby admin pair`, same Wi-Fi.
+- cvv, password and code are typed by the relay with the same checks as `card fill` (browser on that site over
+  https, a text field in the page, no security box). The agent gets ok or the reason, never the value. address
+  and email come back to the agent as text. A password goes into any in-page field on the right site; it is
+  not yet checked that the field is a password box.
+- **Limit:** like `card_release`, the owner role can release a value. A hostile agent can't get one without
+  your Face ID yes for that site, but once you say yes the relay side holds it. Check the site name on the card.
+
 ## Kill switch
 
 These all do the same thing:

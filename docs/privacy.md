@@ -36,6 +36,23 @@ intent or reasoning that has not been tested end to end yet.
 | App downloads and updates | Apple (TestFlight / App Store); the PC package from its release page | inferred |
 | Telemetry, analytics, crash reports from the PC | **none** | verified (no such code) |
 
+## Values you enter on the phone
+
+- A security code (CVV), site password, one-time code, or your address or email, entered on the phone for one
+  purchase or login: Face ID signs it, then it goes over the pinned HTTPS straight to the safety helper, never
+  the LiveKit channel. It is kept in memory only (about 2 minutes, one use, wiped on Stop or restart). The
+  relay types it into the page; the agent only sees ok or the reason. Address and email are handed to the agent
+  as text. Only if you switch "save" on are your name, address and email kept in the helper's `profile.json`.
+  Label: design intent; tests cover it, the real phone pass is still open.
+- **The site name is your defence against look-alike sites.** The phone sheet shows the site the agent named.
+  Read it: `amazon.ca.evil.io` is not `amazon.ca`. The relay also checks the browser is on that site over
+  https, but the name on the phone is what you approve.
+- **Upgrading from plain cards:** older versions kept saved cards in plain `cards.json`. After the upgrade they
+  are rewritten sealed, but the old plaintext may survive in free disk sectors or in backups made before.
+  Handby can't wipe those. If it matters, replace the card at your bank.
+- The seal key sits in the data folder next to the sealed files, and on a Mac it is excluded from Time Machine.
+  Sealing protects a copied or backed-up file, not an admin/root account or the helper's own user.
+
 ## On your PC
 
 - Settings: `~/.handby/config.json`. Secrets (Deepgram key, LiveKit keys): `~/.handby/.env`, readable only by

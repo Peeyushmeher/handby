@@ -59,7 +59,7 @@ def test_off_by_default_and_admin_only(tmp_path):
     assert wcall(c, "phone_token", {"secret": secret})["phone_card"] is True
 
 
-@pytest.mark.parametrize("cfg", [{"platform": "win32"}, {"mode": "inprocess"}, {"pair_mode": "tailscale"},
+@pytest.mark.parametrize("cfg", [{"platform": "linux"}, {"mode": "inprocess"}, {"pair_mode": "tailscale"},
                                  {"cert_fp": ""}])
 def test_refused_off_mac_inprocess_or_unpinned(tmp_path, cfg):
     base = {"mode": "daemon", "platform": "darwin", "pair_mode": "lan", "cert_fp": "ab"}

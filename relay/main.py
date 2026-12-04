@@ -26,7 +26,7 @@ from dotenv import load_dotenv
 from livekit import rtc
 
 from relay import learn, voices
-from relay import approvals as approvals_mod, buy as buy_mod, card as card_mod, desktop as desktop_mod, local_stt, permissions, setup
+from relay import approvals as approvals_mod, buy as buy_mod, card as card_mod, secret as secret_mod, desktop as desktop_mod, local_stt, permissions, setup
 from relay import handoff, helper_api, idle, recovery, uac
 from relay.handoff import PC, PHONE
 from relay.naming import APP_NAME
@@ -202,6 +202,7 @@ class Wiring:
                                            tell=self._tell_prompt)
         self.buying = buy_mod.Buying(cfg.home, self.approvals, self._show_file)  # O-0144
         self.cards = card_mod.Cards(cfg.home, self.approvals, self.buying)  # fallback card in the OS store
+        self.secrets = secret_mod.Secrets(self.cards)  # P3: phone-typed password / code / cvv; profile ask
         self.desktop.show = self._show_file  # O-0222: the allow box's picture on the phone before its Face ID card
         self.learner = learn.Learner(cfg.home, None, self.adapter.deliver, self._recording_status,  # O-0145
                                      user=cfg.user_name, interval=learn.INTERVAL_S, screen_factory=learn.native_screen)
@@ -1424,6 +1425,24 @@ async def handle_card_fill(request: web.Request) -> web.Response:
         return web.json_response({"error": str(e)}, status=400)
 
 
+async def handle_secret(request: web.Request) -> web.Response:
+    """`handby secret fill KIND` / `handby profile ask KIND`: the relay types the phone's value (never returned),
+    or returns the profile text. Blocks while the phone is asked."""
+    if bad := _setup_guard(request):
+        return bad
+    w = request.app["wiring"]
+    b = await _setup_json(request)
+    if not (w and getattr(w, "secrets", None)):
+        return web.json_response({"ok": False, "reason": "secrets not running"}, status=503)
+    kind, site = str(b.get("kind") or ""), str(b.get("site") or "")
+    try:
+        if request.path == "/profile/ask":
+            return web.json_response(await w.secrets.ask(kind, site))
+        return web.json_response(await w.secrets.fill(kind, site, str(b.get("payment_id") or "")))
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
+
+
 async def handle_setup_card(request: web.Request) -> web.Response:
     """Permissions > Saved card: add {number, exp, name} or remove {remove: last4}. PC panel only."""
     if bad := _setup_guard(request):
@@ -1789,6 +1808,8 @@ def speak_app(cfg: Config, helper, relay, wiring, helper_mode: str = "inprocess"
     app.router.add_post("/learn", handle_learn)
     app.router.add_post("/setup/agent-login", handle_setup_agent_login)
     app.router.add_post("/card/fill", handle_card_fill)
+    app.router.add_post("/secret/fill", handle_secret)
+    app.router.add_post("/profile/ask", handle_secret)
     app.router.add_post("/setup/card", handle_setup_card)
     app.router.add_post("/setup/approvals/deny", handle_setup_deny)
     app.router.add_post("/setup/stop", handle_setup_stop)

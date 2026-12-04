@@ -71,6 +71,9 @@ EVENT_KINDS = ("stopped", "resumed", "device_paired", "device_revoked", "key_add
                "caps_changed", "revoke_started", "revoke_cancelled", "desktop_changed", "card_added")
 RELEASE_FIELDS = ("number", "expiry", "name", "cvc")  # cvc: phone cards only
 DECISIONS = ("approved", "denied", "timeout")
+VALUE_KINDS = ("cvv", "password", "code", "address", "email")  # value_ask kinds; approval action "credential_fill"
+VALUE_ONCE_S = 120          # a phone-typed value lives this long in helper RAM, one release
+VALUE_OPEN_MAX = 5          # open value asks per device
 
 # Every approval result (approval_create, pay_create, approval_respond) carries "id". That id is what a caller passes
 # as approval_id to pair_code / revoke / resume / policy_set / desktop_set, and as payment_id to card_release.
@@ -178,10 +181,27 @@ METHODS: dict[str, tuple[tuple[str, ...], dict[str, tuple[Any, bool]]]] = {
     "phone_resume": (_W, {"secret": (S, True)}),      # POST /resume -> {stopped: false}
     "phone_forget": (_W, {"secret": (S, True)}),      # POST /forget -> {removed: true} (the caller only)
     # O-0187: POST /card_nonce -> {nonce, expires_at}; POST /card {nonce, number, exp, name, cvc} -> {last4, exp,
-    # until}. Off / not a Mac / not pinned: not_found. One-time, helper memory only.
+    # until}. Off / no helper / not pinned (Mac or Windows; Linux refused): not_found. One-time, helper memory only.
     "phone_card_nonce": (_W, {"secret": (S, True)}),
     "phone_card": (_W, {"secret": (S, True), "nonce": (S, True), "number": (S, True), "exp": (S, True),
                         "name": (S, True), "cvc": (S, True)}),
+    # ---- phone value (PLAN-pay2): one secret typed on the phone for one site, RAM only, one release ----
+    # -> {id, tier, tier_name, payload, expires_at, decision:"pending"}: a tier-2 approval, action credential_fill,
+    # payload carries {kind, site}. kind in VALUE_KINDS. cvv needs payment_id: a payment approved by signature for the
+    # same site, younger than CARD_WINDOW_S (else needs_approval). Same gate as the phone card (else not_found).
+    # At most VALUE_OPEN_MAX open asks per device (else conflict).
+    "value_ask": (_O, {"kind": (S, True), "site": (S, True), "payment_id": (S, False)}),
+    # -> {kind, site, value: str} (cvv|password|code) or {kind, site, value: {fields}} (address|email), once.
+    # Needs the approval signed AND the value posted; wiped after VALUE_ONCE_S, at Stop, at restart. Else needs_approval.
+    "value_release": (_O, {"id": (S, True)}),
+    # POST /value Bearer {id, key_id, sig, value, save?} -> {ok: true}. The sig is over the approval payload
+    # (as approval_respond); a bad sig stores nothing; a repeat for the same id is refused. value is a string
+    # (cvv|password|code) or an object (address|email); save (address|email only) writes profile.json.
+    "phone_value": (_W, {"secret": (S, True), "id": (S, True), "key_id": (S, True), "sig": (S, True),
+                         "value": ((S, D), True), "save": (B, False)}),
+    # POST /profile Bearer -> {profile: {...saved fields}}. How the phone pre-fills the address sheet; the profile is
+    # never in an approval payload. Written only through phone_value (role web), never by the owner role.
+    "phone_profile_get": (_W, {"secret": (S, True)}),
 }
 
 # admin_import bundle (I5 builds it from the old ~/.handby; every key optional):

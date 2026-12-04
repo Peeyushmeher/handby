@@ -869,6 +869,8 @@ class Approvals:
                 self._decide(rid, "denied", "kill-switch", "stopped")
         elif ev.get("kind") == "resumed":
             self.halted = False
+        elif ev.get("kind") == "approval_decided":  # a credential_fill answered by the phone's POST /value
+            self._decide(str(ev.get("id", "")), ev.get("decision", "denied"), ev.get("by", ""))
 
     def view(self) -> dict:
         now = time.time()

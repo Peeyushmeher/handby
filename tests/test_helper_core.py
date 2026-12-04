@@ -616,7 +616,7 @@ def test_inprocess_card_number_never_on_disk(tmp_path):
     cfg = {"mode": "inprocess", "vault": vault, "pc_name": "pc", "pair_url": "https://pc.example.com:1",
            "lk_relay_url": "ws://127.0.0.1:7880", "lk_phone_url": "ws://192.168.1.2:7880", "cert_fp": "ab"}
     c = Core(data, cfg, clock=clock)
-    assert "5555555555554444" not in (data / "cards.json").read_text()  # the old plaintext is gone at start
+    assert b"5555555555554444" not in (data / "cards.json").read_bytes()  # the old plaintext is gone at start
     own(c, "card_add", {"number": "4242 4242 4242 4242", "exp": "12/30", "name": "M"})
     on_disk = "".join(p.read_text(errors="ignore") for p in data.rglob("*") if p.is_file())
     assert "4242424242424242" not in on_disk and "5555555555554444" not in on_disk

@@ -97,6 +97,11 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         room.add(delegate: self)
         ApprovalCenter.shared.send = { [weak self] data in await self?.sendApproval(data) }
         ApprovalCenter.shared.postKey = { [weak self] signer in await self?.postKey(signer) }
+        ApprovalCenter.shared.postValue = { [weak self] body in
+            guard let self else { return "Not connected to the computer." }
+            return await self.postValue(body)
+        }
+        ApprovalCenter.shared.getProfile = { [weak self] in await self?.getProfile() }
         reloadPairings()
         link = initialLink(store)
         pathMonitor.pathUpdateHandler = { path in
@@ -505,7 +510,7 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
     /// helper over the pinned HTTPS; only for a pinned (same-Wi-Fi) pairing. The body is never logged.
     func sendCard(_ body: (String) -> [String: Any]) async -> Result<String, CardSendError> {
         guard let p = pairing, cardAllowed(p, serverSays: true) else {  // SEC C1: the phone's own record decides
-            return .failure(CardSendError(message: "Only for a Mac paired at the computer with `handby admin pair` "
+            return .failure(CardSendError(message: "Only for a computer paired at the computer with `handby admin pair` "
                                           + "(same Wi-Fi, safety helper installed)."))
         }
         let http = PinnedTrust.session(certSHA256: p.certSHA256)
@@ -524,6 +529,32 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         let (s2, out) = await post("card", body(nonce))
         if s2 == 200, let last4 = out["last4"] as? String { return .success(last4) }
         return .failure(CardSendError(message: out["error"] as? String ?? "The computer didn't answer."))
+    }
+
+    /// PLAN-pay2: one pinned bearer POST to the safety helper (same gate as the card). Never logs the body.
+    private func helperPost(_ path: String, _ body: [String: Any]) async -> (Int, [String: Any])? {
+        guard let p = pairing, cardAllowed(p, serverSays: true) else { return nil }
+        let http = PinnedTrust.session(certSHA256: p.certSHA256)
+        defer { http.finishTasksAndInvalidate() }
+        var r = bearerPost(p, path, body: body)
+        r.timeoutInterval = 10
+        guard let out = try? await http.data(for: r) else { return (0, [:]) }
+        let json = (try? JSONSerialization.jsonObject(with: out.0)) as? [String: Any] ?? [:]
+        return ((out.1 as? HTTPURLResponse)?.statusCode ?? 0, json)
+    }
+
+    /// POST /value {id, key_id, sig, value, save}: nil when the computer took it, else the error to show.
+    func postValue(_ body: [String: Any]) async -> String? {
+        guard let (s, out) = await helperPost("value", body) else {
+            return "Only for a computer paired with `handby admin pair` (same Wi-Fi, safety helper installed)."
+        }
+        return s == 200 ? nil : (out["error"] as? String ?? "The computer didn't answer.")
+    }
+
+    /// POST /profile: the saved address / email, or nil.
+    func getProfile() async -> [String: Any]? {
+        guard let (s, out) = await helperPost("profile", [:]), s == 200 else { return nil }
+        return out
     }
 
     func postKey(_ signer: ApprovalSigner) async -> Int? {

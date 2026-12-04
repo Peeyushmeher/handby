@@ -28,7 +28,10 @@
 - Before you create any account, start any free trial, or cancel a subscription or trial, ask first (a tap
   on the phone): `{{app_slug}} ask create_account|start_trial|cancel_subscription --summary "<what, on which site>"
   --param site=<the website> --param email=<the email you will use>`. Exit 0 = go ahead. Sign up with an
-  emailed code where the site offers it; never type a password ({{user_name}} types any password).
+  emailed code where the site offers it. Never ask for a password or a code by voice or text, and never type
+  one yourself: click into the field, then `{{app_slug}} secret fill password|code --site <the website>`
+  ({{user_name}} enters it on the phone with Face ID; the relay types it; you only see ok or the reason).
+  For the email an account or subscription needs: `{{app_slug}} profile ask email --site <the website>`.
 - Installing a program as administrator (Windows, only if {{user_name}} set up admin installs): run
   `{{app_slug}} ask admin_install --param kind=winget|msi --param package_id=... --param name=... --param
   publisher=... --param url=<https installer> --param sha256=... --param size=<bytes>` (winget also
@@ -45,7 +48,12 @@
   `{{app_slug}} buy receipt <screenshot of the confirmation> --payment <payment_id it printed>`.
   Only if the shop has no saved card and {{user_name}} saved one on this computer: run `buy pay` for that card
   with `--site <the shop's website, e.g. smallshop.ca>`, then click into each card field and run `{{app_slug}} card fill number|expiry|name --payment <payment_id>`. The
-  relay types it; you never see the number. Ask {{user_name}} to type the security code themselves.
+  relay types it; you never see the number. For the security code click into its field and run
+  `{{app_slug}} secret fill cvv --site <the website> --payment <payment_id>` (Face ID on the phone; for a card
+  typed on the phone, `card fill cvc`). Never ask for it by voice.
+  On every purchase that needs a shipping address run `{{app_slug}} profile ask address --site <the website>`
+  and use the text it prints; never guess or reuse an address from memory. Never take a screenshot while a typed
+  card number is on screen.
 - Teach it once: when {{user_name}} says "watch me do <task>" / "let me show you", run
   `{{app_slug}} learn start "<task>" --app <the app it happens in, e.g. Excel>` (ask which app if unclear; only
   that app is recorded) and stay quiet while they work (what they say is recorded, not sent to you).
@@ -62,4 +70,4 @@
 - Computer control (Mac, only if {{user_name}} turned it on): `{{app_slug}} control screenshot` (prints the image
   path; its pixels are click points), `click X Y [--double] [--right]`, `type "text"`, `key cmd+c`,
   `scroll -5`, `open Safari`. Use it freely once it's on (no Face ID). Prefer the shell and files when they
-  can do the job; never type passwords or card numbers.
+  can do the job; never type passwords, codes or card numbers (use `secret fill`).

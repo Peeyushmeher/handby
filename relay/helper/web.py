@@ -9,6 +9,8 @@ the relay never sees a phone's bearer secret. Stdlib only. Never logs bodies or 
   POST /forget Bearer                             -> {removed: true}  (this phone only; body ignored)
   POST /card_nonce Bearer                         -> {nonce, expires_at}       (O-0187, off by default)
   POST /card   Bearer {nonce, number, exp, name, cvc} -> {last4, exp, until}  (one use, helper memory only)
+  POST /value  Bearer {id, key_id, sig, value, save?} -> {ok}  (Face ID signature + one typed value, RAM only)
+  POST /profile Bearer                            -> {profile}  (the saved address / email, to pre-fill the sheet)
 """
 from __future__ import annotations
 
@@ -36,7 +38,9 @@ ROUTES = {"/pair": ("phone_pair", False, ("code", "device_name", "key_id", "pub"
           "/resume": ("phone_resume", True, ()),
           "/forget": ("phone_forget", True, ()),
           "/card_nonce": ("phone_card_nonce", True, ()),  # O-0187
-          "/card": ("phone_card", True, ("nonce", "number", "exp", "name", "cvc"))}
+          "/card": ("phone_card", True, ("nonce", "number", "exp", "name", "cvc")),
+          "/value": ("phone_value", True, ("id", "key_id", "sig", "value", "save")),  # PLAN-pay2
+          "/profile": ("phone_profile_get", True, ())}
 
 
 class Fails:

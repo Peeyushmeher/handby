@@ -178,6 +178,9 @@ struct ApprovalCard: Identifiable, Equatable {
         tier = (p["tier"] as? NSNumber)?.intValue ?? 2  // unknown = the safe side
     }
 
+    /// One signed param (PLAN-pay2: a credential_fill card's `kind` and `site` come only from here).
+    func param(_ key: String) -> String? { params.first { $0.0 == key }?.1 }
+
     /// "send email" from "send_email"; payments say so plainly.
     var title: String {
         if action.hasPrefix("payment") {  // review edit 2: the website the card may be typed into, in the big line
@@ -238,6 +241,10 @@ final class ApprovalCenter: ObservableObject {
     var send: (Data) async -> Void = { _ in }
     /// Set by VoiceSession: POST /key to the computer's safety helper; the HTTP status, or nil if it didn't answer.
     var postKey: (ApprovalSigner) async -> Int? = { _ in nil }
+    /// Set by VoiceSession (PLAN-pay2): POST /value and POST /profile to the safety helper over the pinned HTTPS.
+    /// postValue returns an error to show, or nil when the computer took it.
+    var postValue: ([String: Any]) async -> String? = { _ in "Not connected to the computer." }
+    var getProfile: () async -> [String: Any]? = { nil }
 
     init(signer: ApprovalSigner?, renew: @escaping () -> ApprovalSigner? = { nil }) {
         self.signer = signer
@@ -308,6 +315,31 @@ final class ApprovalCenter: ObservableObject {
             self.signer = renew()
             AppLog.record("approval key dead (Face ID changed): \(self.signer == nil ? "no new key" : "new key made")")
             keyProblem = "Face ID changed on this phone, so its approval key stopped working and nothing was approved. "
+                + "Pair again at the computer (\"\(appSlug) admin pair\") so it learns the new key."
+            return keyProblem
+        }
+    }
+
+    /// PLAN-pay2: Face ID signs the request, then the signature and the typed value go to the computer's helper in one
+    /// POST (never over LiveKit: the LiveKit yes would approve it with no value). nil = sent; else the error to show.
+    /// The value is never logged.
+    func sendValue(_ card: ApprovalCard, value: Any, save: Bool) async -> String? {
+        guard card.expiresAt > Date() else { close(card.id); return "Too late: the request expired." }
+        guard let signer else { return keyProblem }
+        let msg = ApprovalMessage.signedMessage(card.payload, action: card.action)
+        let reason = "Send \(card.param("kind") ?? "a value") to \(card.param("site") ?? "the website")"
+        do {
+            let sig = try await Task.detached { try signer.sign(msg, reason: reason) }.value
+            if let err = await postValue(valueBody(id: card.id, keyID: signer.keyID, sig: sig, value: value, save: save)) {
+                return err
+            }
+            AppLog.record("value sent: \(card.param("kind") ?? "?")")
+            close(card.id)
+            return nil
+        } catch {
+            guard signer.isDead(error) else { return "Face ID didn't confirm it, so nothing was sent." }
+            self.signer = renew()
+            keyProblem = "Face ID changed on this phone, so its approval key stopped working and nothing was sent. "
                 + "Pair again at the computer (\"\(appSlug) admin pair\") so it learns the new key."
             return keyProblem
         }
