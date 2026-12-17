@@ -1,6 +1,7 @@
 import PhotosUI
 import QuickLook
 import UniformTypeIdentifiers
+import Security
 import SwiftUI
 
 @main
@@ -14,14 +15,20 @@ struct BossVoiceApp: App {
     }
 }
 
-/// No computer paired (first run, last one removed, or a 401) = onboarding; otherwise the talk screen.
+/// No computer paired (first run, or the last one removed) = onboarding; a pairing that can't be read yet = wait;
+/// otherwise the talk screen.
 struct RootView: View {
     @ObservedObject var session: VoiceSession
     @ObservedObject var approvals = ApprovalCenter.shared
 
     var body: some View {
         Group {
-            if session.pairing == nil { PairView(session: session) } else { ContentView(session: session) }
+            switch firstScreen(paired: session.pairing != nil, storeProblem: session.storeProblem) {
+            case .talk: ContentView(session: session)
+            case .pair: PairView(session: session)
+            case .waiting:
+                WaitingForUnlockView(status: session.storeProblem ?? 0) { Task { await session.phoneReady() } }
+            }
         }
         // The computer is asking (payment, risky action, computer control). Oldest first. One sheet stays up while
         // any card waits and swaps to the next one: sheet(item:) dismissed and re-presented on every answer, and a
@@ -33,6 +40,28 @@ struct RootView: View {
                 WaitingForPaymentSheet(center: approvals)
             }
         }
+    }
+}
+
+/// The saved pairing can't be read yet. Never the pairing screen: the phone is still paired.
+struct WaitingForUnlockView: View {
+    let status: OSStatus
+    let retry: () -> Void
+    private var locked: Bool { status == errSecInteractionNotAllowed }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text(locked ? "Unlock your phone" : "Can't read the saved pairing").font(Pebble.display(34))
+            Text(locked ? "Your pairing is safe. It opens after the first unlock since the restart."
+                        : "Your pairing has not been removed. Try again, or restart the phone. (Code \(status))")
+                .font(Pebble.body(16)).foregroundStyle(Pebble.soft)
+            Button("Try again", action: retry).buttonStyle(.borderedProminent).foregroundStyle(Pebble.onAccent)
+        }
+        .multilineTextAlignment(.center)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(Pebble.ink)
+        .background(Pebble.bg.ignoresSafeArea())
     }
 }
 
@@ -375,7 +404,7 @@ struct ErrorNote: View {
                 .multilineTextAlignment(.leading)
             if link == .localNetworkDenied { SettingsLink() }
             if link == .tailscaleUnreachable { TailscaleLink() }
-            if link == .pinMismatch, let pairAgain { Button("Pair again", action: pairAgain).buttonStyle(.borderedProminent) }
+            if link == .pinMismatch || link == .needsPairing, let pairAgain { Button("Pair again", action: pairAgain).buttonStyle(.borderedProminent) }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

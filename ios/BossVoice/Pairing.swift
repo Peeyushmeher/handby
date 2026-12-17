@@ -108,25 +108,33 @@ struct PairingBook: Codable, Equatable {
 }
 
 protocol SecretStore {
-    func loadBook() -> PairingBook
+    /// No item = an empty book. Throws when the Keychain can't answer (locked since the restart): never "not paired".
+    func loadBook() throws -> PairingBook
     func saveBook(_ b: PairingBook) throws
 }
 
+struct KeychainError: Error, Equatable { let status: OSStatus }
+/// The item is there but isn't a pairing book. Only a new pairing may overwrite it.
+struct BookUnreadable: Error {}
+
 extension SecretStore {
     /// The active pairing.
-    func load() -> Pairing? { loadBook().active }
-    func save(_ p: Pairing) throws { var b = loadBook(); b.add(p); try saveBook(b) }
-    /// Forgets one computer (removed in Settings, or a 401 from that computer).
-    func forget(_ deviceID: String) {
-        var b = loadBook()
+    func load() throws -> Pairing? { try loadBook().active }
+    func save(_ p: Pairing) throws {
+        var b: PairingBook
+        do { b = try loadBook() } catch is BookUnreadable { b = PairingBook() }
+        b.add(p)
+        try saveBook(b)
+    }
+    /// Forgets one computer (removed in Settings).
+    func forget(_ deviceID: String) throws {
+        var b = try loadBook()
         b.remove(deviceID)
-        try? saveBook(b)
+        try saveBook(b)
     }
     /// Forgets the active pairing only.
-    func clear() { if let id = loadBook().activeID { forget(id) } }
+    func clear() throws { if let id = try loadBook().activeID { try forget(id) } }
 }
-
-struct KeychainError: Error { let status: OSStatus }
 
 /// One generic-password item holding the JSON-encoded PairingBook, never synced or backed up off-device.
 final class KeychainStore: SecretStore {
@@ -138,22 +146,33 @@ final class KeychainStore: SecretStore {
                  kSecAttrAccount as String: "pairing"]
     }
 
-    func loadBook() -> PairingBook {
+    func loadBook() throws -> PairingBook {
         var q = query
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return PairingBook() }
-        return PairingBook.decode(data) ?? PairingBook()
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecItemNotFound { return PairingBook() }
+        guard status == errSecSuccess else { throw KeychainError(status: status) }
+        guard let data = out as? Data, let b = PairingBook.decode(data) else { throw BookUnreadable() }
+        return b
     }
 
     func saveBook(_ b: PairingBook) throws {
-        SecItemDelete(query as CFDictionary)
-        guard !b.computers.isEmpty else { return }
-        var q = query
-        q[kSecValueData as String] = try JSONEncoder().encode(b)
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(q as CFDictionary, nil)
+        var status: OSStatus
+        if b.computers.isEmpty {
+            status = SecItemDelete(query as CFDictionary)
+            if status == errSecItemNotFound { status = errSecSuccess }
+        } else {  // update in place: a failed write must not lose the old pairing
+            let values: [String: Any] = [
+                kSecValueData as String: try JSONEncoder().encode(b),
+                kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            ]
+            status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+            if status == errSecItemNotFound {
+                status = SecItemAdd(query.merging(values) { $1 } as CFDictionary, nil)
+            }
+        }
         guard status == errSecSuccess else { throw KeychainError(status: status) }
     }
 }

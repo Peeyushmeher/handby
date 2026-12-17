@@ -92,6 +92,50 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(sent.count, 1)
     }
 
+    /// O-0373: launched before the unlock. The key loads later; nothing is posted or replaced meanwhile.
+    func testLockedKeyLoadsAfterUnlock() async {
+        let s = SoftwareSigner()
+        var loads = 0
+        var unlocked = false
+        let center = ApprovalCenter(signer: nil, reload: { loads += 1; return unlocked ? .ready(s) : .locked })
+        var posted: [String] = []
+        center.postKey = { posted.append($0.keyID); return 200 }
+        XCTAssertNil(center.signer)
+        XCTAssertTrue(center.keyProblem?.contains("Unlock") == true)
+        await center.connected()
+        XCTAssertTrue(posted.isEmpty)
+        unlocked = true
+        await center.connected()
+        XCTAssertNil(center.keyProblem)
+        XCTAssertEqual(posted, [s.keyID])
+        let before = loads
+        center.loadSigner()
+        XCTAssertEqual(loads, before)
+    }
+
+    /// O-0373: a re-pair after a locked launch must still send the Face ID key, or not happen at all.
+    func testPairingWaitsForALockedKey() throws {
+        let s = SoftwareSigner()
+        var results: [SignerLoad] = [.locked, .locked, .ready(s)]
+        let center = ApprovalCenter(signer: nil, reload: { results.removeFirst() })  // init takes one
+        let q = try XCTUnwrap(parsePairURL("app://pair?v=1&m=tailscale&u=https%3A%2F%2Fpc.ts.net&c=abc&n=pc"))
+        XCTAssertNil(pairingRequest(q, deviceName: "iPhone", approvals: center))
+        let r = try XCTUnwrap(pairingRequest(q, deviceName: "iPhone", approvals: center))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(r.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["key_id"] as? String, s.keyID)
+        XCTAssertNotNil(body["pub"])
+    }
+
+    /// No Face ID at all still pairs; a stale key is replaced by pairing, not before.
+    func testPairingWithoutFaceIDOrWithAStaleKey() {
+        XCTAssertTrue(ApprovalCenter(signer: nil, reload: { .unavailable }).readyToPair())
+        let old = SoftwareSigner(), new = SoftwareSigner()
+        let center = ApprovalCenter(signer: nil, renew: { new }, reload: { .ready(old) }, stale: { true })
+        XCTAssertEqual(center.signer?.keyID, old.keyID)
+        XCTAssertTrue(center.readyToPair())
+        XCTAssertEqual(center.signer?.keyID, new.keyID)
+    }
+
     func testTier1IsAPlainTapWithNoSignature() async throws {
         let center = ApprovalCenter(signer: nil)  // no Face ID needed for a tier-1 tap
         var sent: [Data] = []

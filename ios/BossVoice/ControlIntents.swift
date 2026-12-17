@@ -9,7 +9,8 @@ struct ToggleMuteIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Toggle mute"
     static let description = IntentDescription("Start voice, or mute/unmute the mic.")
     /// Runs from the Lock Screen without Face ID: it reads only the Keychain pairing
-    /// (AfterFirstUnlockThisDeviceOnly) and UserDefaults, both readable while locked.
+    /// (AfterFirstUnlockThisDeviceOnly) and UserDefaults, both readable while locked once the phone has been unlocked
+    /// since its restart. Before that first unlock the pairing can't be read and a press does nothing.
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     @MainActor
@@ -26,7 +27,8 @@ struct TogglePauseIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Pause / resume speaking"
     static let description = IntentDescription("The computer stops talking and holds its replies until you resume.")
     /// Runs from the Lock Screen without Face ID: it reads only the Keychain pairing
-    /// (AfterFirstUnlockThisDeviceOnly) and UserDefaults, both readable while locked.
+    /// (AfterFirstUnlockThisDeviceOnly) and UserDefaults, both readable while locked once the phone has been unlocked
+    /// since its restart. Before that first unlock the pairing can't be read and a press does nothing.
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     @MainActor

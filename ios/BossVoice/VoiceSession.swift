@@ -75,6 +75,8 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
     @Published private(set) var pairing: Pairing?
     /// Every paired computer (Settings); `pairing` is the active one.
     @Published private(set) var computers: [Pairing] = []
+    /// Why the saved pairing can't be read yet; nil = it was read.
+    @Published private(set) var storeProblem: OSStatus?
     /// The LiveKit room's own state, for the status line.
     @Published private(set) var roomState: RoomLink = .down { didSet { if roomState != oldValue { AppLog.record("room \(roomState)") } } }
     /// The last thing the computer said (relay text stream on topic `reply`).
@@ -166,6 +168,13 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
 
         // A relaunch starts idle; drop any activity left over from a killed process.
         endActivities(except: nil)
+
+        // Started before the first unlock: read what was locked once it opens. Never connects by itself.
+        for name in [UIApplication.didBecomeActiveNotification, UIApplication.protectedDataDidBecomeAvailableNotification] {
+            _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in await VoiceSession.shared.phoneReady() }
+            }
+        }
     }
 
     // MARK: - Action Button
@@ -176,18 +185,39 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         lastError = nil
 
         if previous == .idle {
-            guard pairing != nil else { mute.state = .idle; state = .idle; link = .needsPairing; return }
-            cue(.started)
-            startActivity()
-            startHoldWatch()
-            do { try await connect() } catch {
-                await failed(error)
-                scheduleReconnect()
+            if pairing == nil { reloadPairings() }  // started before the first unlock
+            guard pairing != nil else {
+                mute.state = .idle
+                state = .idle
+                if storeProblem == nil { link = .needsPairing }
+                return
             }
+            await begin()
             return
         }
 
         await applyMute()
+    }
+
+    private func begin() async {
+        cue(.started)
+        startActivity()
+        startHoldWatch()
+        do { try await connect() } catch {
+            await failed(error)
+            scheduleReconnect()
+        }
+    }
+
+    /// The phone was unlocked or the app was opened: read what was locked. One press then connects.
+    func phoneReady() async {
+        if pairing == nil {
+            reloadPairings()
+            if pairing != nil { link = .ok }
+        }
+        let hadKey = ApprovalCenter.shared.signer != nil
+        ApprovalCenter.shared.loadSigner()
+        if !hadKey, ApprovalCenter.shared.signer != nil, roomState == .up { await ApprovalCenter.shared.connected() }
     }
 
     /// O-0118 Siri: start voice or unmute, never mute.
@@ -254,8 +284,7 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         let out: (Data, URLResponse)
         do { out = try await http.data(for: tokenRequest(p)) } catch { throw PinnedTrust.explain(error, http) }
         let (data, resp) = out
-        let token = try readTokenResponse(status: (resp as? HTTPURLResponse)?.statusCode ?? 0, data: data, store: store,
-                                      deviceID: p.deviceID)
+        let token = try readTokenResponse(status: (resp as? HTTPURLResponse)?.statusCode ?? 0, data: data)
         phoneCardFor = token.phone_card == true ? p.deviceID : nil
         try AudioMix.configureSession()
         try await room.connect(url: token.serverUrl, token: token.participantToken)
@@ -267,7 +296,7 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.disconnectedID])
     }
 
-    /// Turn a connect error into words. A 401 forgets the pairing and goes idle: no retry storm.
+    /// Turn a connect error into words. A 401 keeps the pairing and goes idle: no retry storm.
     private func failed(_ error: Error) async {
         let mode = pairing?.mode ?? .tailscale
         var denied = false
@@ -285,7 +314,7 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         lastError = status.message(pcName: name)
         if status == .needsPairing || status == .pinMismatch {  // retrying can't fix either: stop, say pair again
             await goIdle()
-            reloadPairings() // readTokenResponse already forgot it; the next computer (if any) takes over
+            reloadPairings()
         }
     }
 
@@ -327,13 +356,17 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         guard let q = parsePairURL(raw) else {
             return "That isn't a pairing code. On your computer, run \(pairCommand) and scan the code it shows."
         }
+        do { _ = try store.loadBook() } catch is KeychainError {
+            return "This phone can't open its saved pairings yet. Unlock it, then scan again."
+        } catch {}  // a damaged book: the new pairing overwrites it
+        guard let request = pairingRequest(q, deviceName: UIDevice.current.name, approvals: ApprovalCenter.shared)
+        else { return "Unlock this phone, then scan again." }
         let http = PinnedTrust.session(certSHA256: q.certSHA256)
         defer { if http !== URLSession.shared { http.finishTasksAndInvalidate() } }
         do {
             let out: (Data, URLResponse)
             do {
-                out = try await http.data(for: pairRequest(q, deviceName: UIDevice.current.name,
-                                                           signer: ApprovalCenter.shared.signer))
+                out = try await http.data(for: request)
             } catch { throw PinnedTrust.explain(error, http) }
             let (data, resp) = out
             let p = try readPairResponse(q, status: (resp as? HTTPURLResponse)?.statusCode ?? 0, data: data)
@@ -359,9 +392,12 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
     /// Forgets one computer on this phone first (never waits on it), then tells it to drop this phone.
     /// Hang up first, so the computer's "phone removed" isn't spoken into the call.
     func remove(_ deviceID: String) async {
-        guard let p = store.loadBook().computers.first(where: { $0.deviceID == deviceID }) else { return }
+        guard let p = computers.first(where: { $0.deviceID == deviceID }) else { return }
         if deviceID == pairing?.deviceID { await goIdle() }
-        store.forget(deviceID)
+        do { try store.forget(deviceID) } catch {
+            lastError = Self.pairingsNotSaved
+            return
+        }
         reloadPairings()
         link = initialLink(store)
         lastError = nil
@@ -376,19 +412,35 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
     func switchTo(_ deviceID: String) async {
         guard deviceID != pairing?.deviceID else { return }
         await goIdle()
-        var b = store.loadBook()
-        b.select(deviceID)
-        try? store.saveBook(b)
+        do {
+            var b = try store.loadBook()
+            b.select(deviceID)
+            try store.saveBook(b)
+        } catch {
+            lastError = Self.pairingsNotSaved
+            return
+        }
         reloadPairings()
         lastError = nil
         lastReply = nil
         link = .ok
     }
 
+    private static let pairingsNotSaved = "Couldn't change the saved pairings. Unlock the phone and try again."
+
     private func reloadPairings() {
-        let b = store.loadBook()
-        computers = b.computers
-        pairing = b.active
+        do {
+            let b = try store.loadBook()
+            computers = b.computers
+            pairing = b.active
+            storeProblem = nil
+        } catch let e as KeychainError {  // keep what is in memory; phoneReady() tries again
+            storeProblem = e.status
+            AppLog.record("pairing not readable: \(e.status)")
+        } catch {
+            storeProblem = nil
+            lastError = "The pairing saved on this phone is damaged. Pair again."
+        }
     }
 
     /// The command the user types on the computer; the CLI is the app name in lower case.
@@ -960,14 +1012,31 @@ struct TokenResponse: Decodable {
     let phone_card: Bool?  // O-0187; absent on older computers
 }
 
-func initialLink(_ store: SecretStore) -> LinkStatus { store.load() == nil ? .needsPairing : .ok }
+/// Can't read yet (locked since the restart) is not "not paired".
+func initialLink(_ store: SecretStore) -> LinkStatus {
+    do { return try store.load() == nil ? .needsPairing : .ok }
+    catch is BookUnreadable { return .needsPairing }
+    catch { return .ok }
+}
 
-/// 401 = revoked or stale secret: forget that computer (not whichever is active by the time the answer lands)
-/// so the app shows "Scan again" and stops retrying.
-func readTokenResponse(status: Int, data: Data, store: SecretStore, deviceID: String) throws -> TokenResponse {
-    if status == 401 { store.forget(deviceID); throw PairingError.unauthorized }
+enum FirstScreen: Equatable { case talk, pair, waiting }
+func firstScreen(paired: Bool, storeProblem: OSStatus?) -> FirstScreen {
+    paired ? .talk : storeProblem == nil ? .pair : .waiting
+}
+
+/// 401 = the computer doesn't know this phone. Keep the pairing: the computer's data may come back (restored
+/// backup), and the user may be far away. Only Remove or a new pairing drops it.
+func readTokenResponse(status: Int, data: Data) throws -> TokenResponse {
+    if status == 401 { throw PairingError.unauthorized }
     guard status == 200 else { throw PairingError.http(status) }
     return try JSONDecoder().decode(TokenResponse.self, from: data)
+}
+
+/// The /pair request, or nil while the Face ID key is locked (a launch before the unlock has none yet).
+@MainActor
+func pairingRequest(_ q: PairPayload, deviceName: String, approvals: ApprovalCenter) -> URLRequest? {
+    guard approvals.readyToPair() else { return nil }
+    return pairRequest(q, deviceName: deviceName, signer: approvals.signer)
 }
 
 /// POST /pair answer -> what goes in the Keychain. The QR's name wins: it's what the user saw on the PC.

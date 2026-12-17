@@ -53,24 +53,15 @@ final class ComputersTests: XCTestCase {
         let store = MemoryStore()
         try store.save(pc("mac", "https://192.0.2.1"))
         try store.save(pc("win", "https://192.0.2.2"))
-        // a 401 from the Windows PC forgets it and falls back to the Mac
-        XCTAssertThrowsError(try readTokenResponse(status: 401, data: Data(), store: store, deviceID: "win"))
-        XCTAssertEqual(store.load()?.deviceID, "mac")
-        XCTAssertEqual(store.loadBook().computers.count, 1)
-        store.clear()
-        XCTAssertNil(store.load())
+        // a 401 from the Windows PC keeps both computers, "win" still active
+        XCTAssertThrowsError(try readTokenResponse(status: 401, data: Data()))
+        XCTAssertEqual(try store.load()?.deviceID, "win")
+        XCTAssertEqual(store.loadBook().computers.count, 2)
+        try store.clear()
+        XCTAssertEqual(try store.load()?.deviceID, "mac")
+        try store.clear()
+        XCTAssertNil(try store.load())
         XCTAssertEqual(initialLink(store), .needsPairing)
-    }
-
-    /// A late 401 for a computer already removed must not forget the one that is active now.
-    func testUnauthorizedForgetsTheAskedComputerNotTheActiveOne() throws {
-        let store = MemoryStore()
-        try store.save(pc("a", "https://192.0.2.1"))
-        try store.save(pc("b", "https://192.0.2.2"))
-        store.forget("a")  // removed in Settings while its /token was in flight
-        XCTAssertThrowsError(try readTokenResponse(status: 401, data: Data(), store: store, deviceID: "a"))
-        XCTAssertEqual(store.load()?.deviceID, "b")
-        XCTAssertEqual(store.loadBook().computers.count, 1)
     }
 
     /// POST <base>/forget with the bearer and no device id (a phone can only remove itself).

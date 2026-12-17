@@ -60,6 +60,9 @@ struct SoftwareSigner: ApprovalSigner {
     func sign(_ message: Data, reason _: String) throws -> Data { try key.signature(for: message).derRepresentation }
 }
 
+/// .dead = a key is saved but won't open. Only pairing replaces it.
+enum SignerLoad { case ready(ApprovalSigner), locked, unavailable, dead }
+
 /// The key never leaves the Secure Enclave; the Keychain holds only its wrapped handle (this device only).
 struct EnclaveSigner: ApprovalSigner {
     private static let account = "approval-key-v1"
@@ -67,32 +70,38 @@ struct EnclaveSigner: ApprovalSigner {
     let publicKeyX963: Data
     var keyID: String { Self.keyID(for: publicKeyX963) }
 
-    /// nil when there is no Secure Enclave or no Face ID / Touch ID set up.
-    static func load() -> EnclaveSigner? {
-        guard SecureEnclave.isAvailable else { return nil }
-        if let then = UserDefaults.standard.data(forKey: stateKey), let now = biometryState(), now != then {
-            return renew()  // else pairing again would hand the computer the dead key
+    /// Locked is not "no key": a key made then replaces the one the computer knows, and it refuses the new one (409).
+    @MainActor static func load() -> SignerLoad {
+        guard SecureEnclave.isAvailable else { return .unavailable }
+        guard UIApplication.shared.isProtectedDataAvailable else { return .locked }
+        let (status, blob) = keychainRead()
+        guard status == errSecSuccess || status == errSecItemNotFound else { return .locked }
+        if let blob {
+            // Never replaced here, even after a Face ID change: the computer only knows this one until a new pairing.
+            guard let k = try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob) else { return .dead }
+            return .ready(EnclaveSigner(handle: blob, publicKeyX963: k.publicKey.x963Representation))
         }
-        if let blob = keychainRead(), let k = try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob) {
-            return EnclaveSigner(handle: blob, publicKeyX963: k.publicKey.x963Representation)
-        }
-        return create()
+        return create().map { SignerLoad.ready($0) } ?? .unavailable
     }
 
-    /// The old key is dead (Face ID changed): delete it and make a new one. The computer still holds the old public
-    /// key and refuses a different one (409 / TOFU), so only pairing again teaches it this one.
-    static func renew() -> EnclaveSigner? {
-        guard SecureEnclave.isAvailable else { return nil }
-        SecItemDelete(query() as CFDictionary)
-        return create()
+    /// The saved key can no longer sign (Face ID changed, or it won't open), so pairing must not hand it over.
+    static func isStale() -> Bool {
+        guard SecureEnclave.isAvailable, let blob = keychainRead().1 else { return false }
+        if let then = UserDefaults.standard.data(forKey: stateKey), let now = biometryState(), now != then { return true }
+        return (try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: blob)) == nil
     }
+
+    /// The old key is dead (Face ID changed): replace it. The computer still holds the old public key and refuses a
+    /// different one (409 / TOFU), so only pairing again teaches it this one. The old handle goes only once the new
+    /// one is saved.
+    static func renew() -> EnclaveSigner? { SecureEnclave.isAvailable ? create() : nil }
 
     private static func create() -> EnclaveSigner? {
         var err: Unmanaged<CFError>?
         guard let ac = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
                                                        [.privateKeyUsage, .biometryCurrentSet], &err),
-              let k = try? SecureEnclave.P256.Signing.PrivateKey(accessControl: ac) else { return nil }
-        keychainWrite(k.dataRepresentation)
+              let k = try? SecureEnclave.P256.Signing.PrivateKey(accessControl: ac),
+              keychainWrite(k.dataRepresentation) == errSecSuccess else { return nil }
         UserDefaults.standard.set(biometryState(), forKey: stateKey)
         return EnclaveSigner(handle: k.dataRepresentation, publicKeyX963: k.publicKey.x963Representation)
     }
@@ -123,19 +132,20 @@ struct EnclaveSigner: ApprovalSigner {
          kSecAttrAccount as String: account]
     }
 
-    private static func keychainRead() -> Data? {
+    private static func keychainRead() -> (OSStatus, Data?) {
         var q = query()
         q[kSecReturnData as String] = true
         var out: CFTypeRef?
-        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        return (status, status == errSecSuccess ? out as? Data : nil)
     }
 
-    private static func keychainWrite(_ blob: Data) {
-        SecItemDelete(query() as CFDictionary)
-        var q = query()
-        q[kSecValueData as String] = blob
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+    private static func keychainWrite(_ blob: Data) -> OSStatus {
+        let values: [String: Any] = [kSecValueData as String: blob,
+                                     kSecAttrAccessible as String: kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly]
+        let status = SecItemUpdate(query() as CFDictionary, values as CFDictionary)
+        guard status == errSecItemNotFound else { return status }
+        return SecItemAdd(query().merging(values) { $1 } as CFDictionary, nil)
     }
 }
 
@@ -224,7 +234,8 @@ enum ApprovalMessage {
 
 @MainActor
 final class ApprovalCenter: ObservableObject {
-    static let shared = ApprovalCenter(signer: EnclaveSigner.load(), renew: { EnclaveSigner.renew() })
+    static let shared = ApprovalCenter(signer: nil, renew: { EnclaveSigner.renew() },
+                                       reload: { EnclaveSigner.load() }, stale: { EnclaveSigner.isStale() })
     static let topic = "approval"
 
     @Published private(set) var cards: [ApprovalCard] = []
@@ -246,15 +257,55 @@ final class ApprovalCenter: ObservableObject {
     var postValue: ([String: Any]) async -> String? = { _ in "Not connected to the computer." }
     var getProfile: () async -> [String: Any]? = { nil }
 
-    init(signer: ApprovalSigner?, renew: @escaping () -> ApprovalSigner? = { nil }) {
+    private let reload: (@MainActor () -> SignerLoad)?
+    private let stale: () -> Bool
+    private(set) var keyLocked = false
+    private static let noFaceID = "Face ID isn't set up on this phone, so it can only refuse."
+
+    init(signer: ApprovalSigner?, renew: @escaping () -> ApprovalSigner? = { nil },
+         reload: (@MainActor () -> SignerLoad)? = nil, stale: @escaping () -> Bool = { false }) {
         self.signer = signer
         self.renew = renew
-        keyProblem = signer == nil ? "Face ID isn't set up on this phone, so it can only refuse." : nil
+        self.reload = reload
+        self.stale = stale
+        keyProblem = signer == nil ? Self.noFaceID : nil
+        loadSigner()
+    }
+
+    /// Does nothing once there is a key. Called at launch, on unlock, on opening the app, before pairing and before
+    /// each use.
+    func loadSigner() {
+        guard signer == nil, let reload else { return }
+        let loaded = reload()
+        keyLocked = false
+        switch loaded {
+        case .ready(let s):
+            signer = s
+            keyProblem = nil
+        case .locked:
+            keyLocked = true
+            keyProblem = "Unlock this phone, then try again."
+        case .unavailable: keyProblem = Self.noFaceID
+        case .dead: keyProblem = "This phone's approval key stopped working. Pair again to make a new one."
+        }
+    }
+
+    /// Before pairing: load the key and replace one that can't sign. false = locked, so don't pair: the computer
+    /// would get no key, and then trust whichever one this phone sends first.
+    func readyToPair() -> Bool {
+        loadSigner()
+        guard !keyLocked else { return false }
+        if stale() {
+            signer = renew()
+            keyProblem = signer == nil ? Self.noFaceID : nil
+        }
+        return true
     }
 
     /// After every connect (idempotent on the computer). P6: the key goes to the safety helper over HTTPS first;
     /// the data message stays for computers without the helper (a helper ignores the relay's copy).
     func connected() async {
+        loadSigner()
         guard let signer else { return }
         switch readKeyStatus(await postKey(signer)) {
         case .conflict:
@@ -300,6 +351,7 @@ final class ApprovalCenter: ObservableObject {
             close(card.id)
             return nil
         }
+        loadSigner()
         guard let signer else { return keyProblem }
         let msg = ApprovalMessage.signedMessage(card.payload, action: card.action)
         let reason = "Approve: \(card.summary.isEmpty ? card.title : card.summary)"
@@ -325,6 +377,7 @@ final class ApprovalCenter: ObservableObject {
     /// The value is never logged.
     func sendValue(_ card: ApprovalCard, value: Any, save: Bool) async -> String? {
         guard card.expiresAt > Date() else { close(card.id); return "Too late: the request expired." }
+        loadSigner()
         guard let signer else { return keyProblem }
         let msg = ApprovalMessage.signedMessage(card.payload, action: card.action)
         let reason = "Send \(card.param("kind") ?? "a value") to \(card.param("site") ?? "the website")"

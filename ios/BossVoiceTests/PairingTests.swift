@@ -1,5 +1,6 @@
 @testable import BossVoice
 import CryptoKit
+import Security
 import XCTest
 
 /// Keychain stand-in for tests (Task 15 reuses it).
@@ -92,15 +93,15 @@ final class PairingTests: XCTestCase {
 
     func testInMemoryStoreRoundTrip() throws {
         let store: SecretStore = MemoryStore()
-        XCTAssertNil(store.load())
+        XCTAssertNil(try store.load())
         let p = Pairing(mode: .lan, baseURL: URL(string: "https://192.168.1.20:18788")!, deviceID: "d1",
                         secret: "s", pcName: "pc", certSHA256: fp)
         try store.save(p)
-        XCTAssertEqual(store.load(), p)
+        XCTAssertEqual(try store.load(), p)
         // What KeychainStore stores: the Codable round trip must be lossless.
         XCTAssertEqual(try JSONDecoder().decode(Pairing.self, from: JSONEncoder().encode(p)), p)
-        store.clear()
-        XCTAssertNil(store.load())
+        try store.clear()
+        XCTAssertNil(try store.load())
     }
 }
 
@@ -123,24 +124,22 @@ final class AppPairingTests: XCTestCase {
     let lan = Pairing(mode: .lan, baseURL: URL(string: "https://192.168.1.20:18788")!, deviceID: "d1",
                       secret: "s", pcName: "pc", certSHA256: String(repeating: "ab", count: 32))
 
-    func testUnauthorizedClearsPairing() throws {
+    func testUnauthorizedKeepsPairing() throws {
         let store = MemoryStore()
         try store.save(lan)
-        XCTAssertThrowsError(try readTokenResponse(status: 401, data: Data("{}".utf8), store: store, deviceID: "d1")) {
+        XCTAssertThrowsError(try readTokenResponse(status: 401, data: Data("{}".utf8))) {
             XCTAssertEqual($0 as? PairingError, .unauthorized)
             XCTAssertEqual(classifyFailure($0, mode: .lan, onLocalLink: true, localNetworkDenied: false), .needsPairing)
         }
-        XCTAssertNil(store.load())
-        // a good answer keeps the pairing and decodes
-        try store.save(lan)
-        let ok = try readTokenResponse(status: 200, data: Data(#"{"serverUrl":"ws://192.168.1.20:17880","participantToken":"t"}"#.utf8), store: store,
-                                       deviceID: "d1")
+        XCTAssertEqual(try store.load(), lan)
+        // a good answer decodes
+        let ok = try readTokenResponse(status: 200, data: Data(#"{"serverUrl":"ws://192.168.1.20:17880","participantToken":"t"}"#.utf8))
         XCTAssertEqual(ok.serverUrl, "ws://192.168.1.20:17880")
         XCTAssertEqual(ok.participantToken, "t")
-        XCTAssertNotNil(store.load())
+        XCTAssertNotNil(try store.load())
         // other HTTP errors (429, 500) keep the pairing too
-        XCTAssertThrowsError(try readTokenResponse(status: 429, data: Data(), store: store, deviceID: "d1"))
-        XCTAssertNotNil(store.load())
+        XCTAssertThrowsError(try readTokenResponse(status: 429, data: Data()))
+        XCTAssertNotNil(try store.load())
     }
 
     func testNoPairingShowsPairView() throws {
@@ -186,5 +185,58 @@ final class AppPairingTests: XCTestCase {
         XCTAssertEqual(p, Pairing(mode: .lan, baseURL: q.baseURL, deviceID: "d9", secret: "x",
                                   pcName: "Desk", certSHA256: hex(pinnedDER)))
         XCTAssertThrowsError(try readPairResponse(q, status: 401, data: Data()))  // code used, late, or wrong
+    }
+}
+
+// MARK: - O-0373: a restart must not lose the pairing
+
+/// A Keychain that can't answer (not unlocked since the restart), or holds a damaged item.
+final class LockedStore: SecretStore {
+    var problem: Error? = KeychainError(status: errSecInteractionNotAllowed)
+    var book = PairingBook()
+    var writes = 0
+    func loadBook() throws -> PairingBook {
+        if let problem { throw problem }
+        return book
+    }
+    func saveBook(_ b: PairingBook) throws { writes += 1; book = b }
+}
+
+final class LockedPairingTests: XCTestCase {
+    let p = Pairing(mode: .lan, baseURL: URL(string: "https://192.168.1.20:18788")!, deviceID: "d1",
+                    secret: "s", pcName: "pc", certSHA256: String(repeating: "ab", count: 32))
+
+    func testLockedIsNotUnpaired() throws {
+        let store = LockedStore()
+        store.book.add(p)
+        XCTAssertThrowsError(try store.load())
+        XCTAssertEqual(initialLink(store), .ok)
+        store.problem = nil
+        XCTAssertEqual(try store.load(), p)
+    }
+
+    func testLockedStoreIsNeverWritten() {
+        let store = LockedStore()
+        XCTAssertThrowsError(try store.save(p))
+        XCTAssertThrowsError(try store.forget("d1"))
+        XCTAssertThrowsError(try store.clear())
+        XCTAssertEqual(store.writes, 0)
+    }
+
+    func testDamagedBookOnlyReplacedByPairing() throws {
+        let store = LockedStore()
+        store.problem = BookUnreadable()
+        XCTAssertEqual(initialLink(store), .needsPairing)
+        XCTAssertThrowsError(try store.forget("d1"))
+        XCTAssertEqual(store.writes, 0)
+        try store.save(p)
+        XCTAssertEqual(store.writes, 1)
+    }
+
+    func testFirstScreen() {
+        XCTAssertEqual(firstScreen(paired: true, storeProblem: nil), .talk)
+        XCTAssertEqual(firstScreen(paired: true, storeProblem: errSecInteractionNotAllowed), .talk)
+        XCTAssertEqual(firstScreen(paired: false, storeProblem: nil), .pair)
+        XCTAssertEqual(firstScreen(paired: false, storeProblem: errSecInteractionNotAllowed), .waiting)
     }
 }
