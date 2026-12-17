@@ -24,10 +24,7 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
     @Published private(set) var lastUpload: String?
     /// "Talk over other apps" (persisted, default on). Off = relay holds replies while other audio plays.
     @Published var talkOver: Bool = UserDefaults.standard.object(forKey: AudioMix.talkOverKey) as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(talkOver, forKey: AudioMix.talkOverKey)
-            AudioMix.applyTalkOver(talkOver)
-        }
+        didSet { UserDefaults.standard.set(talkOver, forKey: AudioMix.talkOverKey) }
     }
 
     /// O-0078: the computer holds its speech until Resume ("stop talking until I'm done").
@@ -54,6 +51,8 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
     private var agentSpeaking = false
 
     private var sentHold: Bool?
+    private var sentHP: Bool?
+    private var loggedRoute: String?
     private var holdTask: Task<Void, Never>?
 
     private let mute = MuteController()
@@ -113,14 +112,16 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         }
         pathMonitor.start(queue: DispatchQueue(label: "path"))
 
-        // ponytail: the SDK's automatic session config is already .playAndRecord + allowBluetooth; we only
-        // steer it. Speaker preferred = SDK adds .defaultToSpeaker (LiveKit 2.19.0 AudioSessionConfiguration),
-        // which iOS applies only when no wired/Bluetooth route is connected, so headsets still win.
+        // Only read by the SDK's automatic session config, which is off below: AudioMix.options carries
+        // .defaultToSpeaker itself (iOS applies it only with no headset connected, so headsets still win).
         AudioManager.shared.isSpeakerOutputPreferred = true
         AudioManager.shared.audioSession.isAutomaticDeactivationEnabled = false
-        // We own the session (AudioMix): same options as the SDK plus .mixWithOthers, still .videoChat.
+        // We own the session (AudioMix): .default mode, mixed with other apps, no HFP.
         AudioManager.shared.audioSession.isAutomaticConfigurationEnabled = false
-        AudioMix.applyTalkOver(talkOver)
+        // O-0373: no Apple voice processing (it thins and ducks other audio); WebRTC's software echo
+        // cancellation takes over. Must run before any connect.
+        do { try AudioManager.shared.setPlatformVoiceProcessingAllowed(false) }
+        catch { AppLog.record("voice processing still on: \(error.localizedDescription)") }
         // inputMixer: muting zeroes the input but leaves the engine + session running.
         try? AudioManager.shared.set(microphoneMuteMode: .inputMixer)
 
@@ -286,14 +287,29 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         let (data, resp) = out
         let token = try readTokenResponse(status: (resp as? HTTPURLResponse)?.statusCode ?? 0, data: data)
         phoneCardFor = token.phone_card == true ? p.deviceID : nil
-        try AudioMix.configureSession()
+        // O-0373: iOS refuses to record during a call. Join anyway, silent; the call ending restarts the audio.
+        let duringCall = callObserver.calls.contains { !$0.hasEnded }
+        audioRecovery.onCall = duringCall
+        if duringCall {
+            try? AudioMix.configureSession()
+            audioRecovery.interrupted = true
+        } else {
+            try AudioMix.configureSession()
+        }
         try await room.connect(url: token.serverUrl, token: token.participantToken)
         sentHold = nil // a new connection has no attributes yet
+        sentHP = nil
         setSystemMute(state == .muted)
-        try await room.localParticipant.setMicrophone(enabled: state == .listening)
-        if speechPaused { await applyPause() } // the relay may have restarted: tell it again
+        await applyPause() // before any mic audio; also clears a stale pause in the relay
+        if duringCall {
+            try? await room.localParticipant.setMicrophone(enabled: state == .listening)
+        } else {
+            try await room.localParticipant.setMicrophone(enabled: state == .listening)
+        }
         link = .ok
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.disconnectedID])
+        // The call ended while we were connecting, or a failed restart is still pending: nothing else may retry it.
+        if audioRecovery.interrupted, !audioRecovery.onCall { await audioEvent(.foreground) }
     }
 
     /// Turn a connect error into words. A 401 keeps the pairing and goes idle: no retry storm.
@@ -343,6 +359,7 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         cue(.stopped)
         agentStopped = false
         speechPaused = false
+        audioRecovery.interrupted = false
         setSystemMute(false)
         await room.disconnect()
         endActivities(except: nil)
@@ -646,7 +663,11 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
 
     /// He tapped "Voice disconnected": drop the backoff wait and try now.
     private func reconnectNow() {
-        guard state != .idle, room.connectionState != .connected else { return }
+        guard state != .idle else { return }
+        if room.connectionState == .connected { // connected, but a restart failed: the tap retries it
+            if audioRecovery.interrupted { Task { await audioEvent(.foreground) } }
+            return
+        }
         reconnectTask?.cancel()
         reconnectTask = nil
         scheduleReconnect(immediate: true)
@@ -704,7 +725,9 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
     /// One place every cue event goes through: state, sound, Lock Screen.
     private func cue(_ event: CueEvent) {
         let before = cues.cue
-        if let sound = cues.handle(event, at: Date()), statusSounds { cuePlayer.play(sound) }
+        // O-0373: only "ready" may sound over other apps' audio.
+        if let sound = cues.handle(event, at: Date()), statusSounds,
+           sound == .ready || !AVAudioSession.sharedInstance().isOtherAudioPlaying { cuePlayer.play(sound) }
         if cues.cue != before { updateActivity() }
         if event == .started, cueTicker == nil {
             cueTicker = Task { [weak self] in
@@ -724,13 +747,17 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
             if error != nil {
                 session.lastError = "Lost the connection to \(session.pairing?.pcName ?? "your computer"). Trying again…"
             }
-            let content = UNMutableNotificationContent()
-            content.title = "Voice disconnected - tap to reconnect"
-            content.sound = .default
-            try? await UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: VoiceSession.disconnectedID, content: content, trigger: nil))
+            await session.notifyDisconnected()
             session.scheduleReconnect()
         }
+    }
+
+    private func notifyDisconnected() async {
+        let content = UNMutableNotificationContent()
+        content.title = "Voice disconnected - tap to reconnect"
+        content.sound = .default
+        try? await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: Self.disconnectedID, content: content, trigger: nil))
     }
 
     /// O-0137: not the `async` variant. Its Swift thunk calls UIKit's completion handler on a background thread
@@ -761,7 +788,8 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
     /// Tell the relay (topic `control`, {"action": "pause"|"resume"}) and stop/restart what is playing now.
     private func applyPause() async {
         guard room.connectionState == .connected else { return }
-        let p = speechPacket(paused: speechPaused)
+        let hold = speechPaused || audioRecovery.held // O-0373: a call or interruption pauses too
+        let p = speechPacket(paused: hold, why: audioRecovery.onCall ? "call" : nil)
         do {
             try await room.localParticipant.publish(data: p.data, options: DataPublishOptions(
                 destinationIdentities: [Participant.Identity(from: p.destination)], topic: p.topic, reliable: p.reliable))
@@ -771,7 +799,7 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         // Current playback: the server stops sending the computer's audio while paused.
         for participant in room.remoteParticipants.values {
             for case let pub as RemoteTrackPublication in participant.audioTracks {
-                try? await pub.set(enabled: !speechPaused)
+                try? await pub.set(enabled: !hold)
             }
         }
     }
@@ -785,21 +813,32 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
         }
     }
 
-    /// CallKit sees the call end even when iOS sends no interruption .ended.
-    nonisolated func callObserver(_: CXCallObserver, callChanged call: CXCall) {
-        guard call.hasEnded else { return }
-        Task { @MainActor in await VoiceSession.shared.audioEvent(.callEnded) }
+    /// CallKit sees a call ring and end even when iOS sends no interruption notification.
+    nonisolated func callObserver(_ o: CXCallObserver, callChanged _: CXCall) {
+        let busy = o.calls.contains { !$0.hasEnded } // ringing, active, on hold, second call
+        Task { @MainActor in
+            let s = VoiceSession.shared
+            guard busy != s.audioRecovery.onCall else { return }
+            await s.audioEvent(busy ? .callBegan : .callEnded)
+        }
     }
 
     private func audioEvent(_ event: AudioEvent) async {
-        switch audioRecovery.handle(event, mic: state, room: roomState) {
-        case .none: return
-        case .restartAudio:
-            if !(await restartAudio()) { audioRecovery.interrupted = true } // the call still holds the audio: retry on the next signal
-        case .reconnect:
-            _ = await restartAudio()
-            reconnectNow()
+        if event == .foreground, audioRecovery.onCall, !callObserver.calls.contains(where: { !$0.hasEnded }) { await audioEvent(.callEnded); return }
+        // `onCall` too: an interruption that beats the call event must still send why "call".
+        let was = (audioRecovery.held, audioRecovery.onCall)
+        let action = audioRecovery.handle(event, mic: state, room: roomState)
+        if action != .none {
+            if await restartAudio() {
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.disconnectedID])
+            } else {
+                audioRecovery.interrupted = true // retry on the next signal
+                if !audioRecovery.onCall { await notifyDisconnected() }
+            }
+            if action == .reconnect { reconnectNow() }
         }
+        AppLog.record("audio \(event) -> \(action), held \(audioRecovery.held)")
+        if was != (audioRecovery.held, audioRecovery.onCall) { await applyPause() }
     }
 
     /// Reactivate our session, bounce the SDK's audio engine (it stopped during the call), restore the mic.
@@ -913,7 +952,7 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
             + (sentHold == true ? " · replies held" : "")
     }
 
-    // MARK: - Talk over other apps (OFF = hold replies while another app plays audio)
+    // MARK: - Phone attributes: `hold` (talk-over OFF and another app plays audio), `hp` (headphones)
 
     /// ponytail: 2 s poll; isOtherAudioPlaying is readable in the background, the change
     /// notification (silenceSecondaryAudioHint) is foreground-only.
@@ -923,10 +962,16 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
             while !Task.isCancelled {
                 let hold = AudioMix.shouldHold(
                     talkOver: talkOver, otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying)
-                if hold != sentHold, room.connectionState == .connected {
+                let route = AVAudioSession.sharedInstance().currentRoute
+                let inputs = route.inputs.map(\.portType), outputs = route.outputs.map(\.portType)
+                let ports = "in \(inputs.map(\.rawValue)) out \(outputs.map(\.rawValue))" // types only, no names
+                if ports != loggedRoute { loggedRoute = ports; AppLog.record("audio route \(ports)") }
+                let hp = AudioMix.onHeadphones(outputs: outputs, inputs: inputs)
+                if hold != sentHold || hp != sentHP, room.connectionState == .connected {
                     do {
-                        try await room.localParticipant.set(attributes: ["hold": hold ? "1" : "0"])
+                        try await room.localParticipant.set(attributes: ["hold": hold ? "1" : "0", "hp": hp ? "1" : "0"])
                         sentHold = hold
+                        sentHP = hp
                     } catch {
                         lastError = "hold: \(error.localizedDescription)"
                     }
@@ -1074,10 +1119,12 @@ struct ControlPacket {
 }
 
 /// O-0078 pause speaking: {"action": "pause" | "resume"} on topic `control` (relay holds speech while paused).
-func speechPacket(paused: Bool) -> ControlPacket {
-    let action = paused ? "pause" : "resume"
-    return ControlPacket(data: Data("{\"action\":\"\(action)\"}".utf8), topic: "control",
-                         destination: "relay", reliable: true)
+/// O-0373: a pause may carry "why": "call".
+func speechPacket(paused: Bool, why: String? = nil) -> ControlPacket {
+    var body = ["action": paused ? "pause" : "resume"]
+    if paused, let why { body["why"] = why }
+    return ControlPacket(data: (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data(),
+                         topic: "control", destination: "relay", reliable: true)
 }
 
 /// O-0138 S4: the only participant whose data, files, replies and cards the app accepts.

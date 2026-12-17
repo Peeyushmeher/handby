@@ -85,6 +85,40 @@ final class MuteControllerTests: XCTestCase {
         }
     }
 
+    // O-0373: pause from the first ring; restart only if iOS interrupted us.
+    func testDeclinedCallLeavesAudioAlone() {
+        var r = AudioRecovery()
+        XCTAssertEqual(r.handle(.callBegan, mic: .listening, room: .up), .none)
+        XCTAssertTrue(r.held)
+        XCTAssertEqual(r.handle(.routeChanged, mic: .listening, room: .up), .none)
+        XCTAssertEqual(r.handle(.callEnded, mic: .listening, room: .up), .none)
+        XCTAssertFalse(r.held)
+    }
+
+    func testAnsweredCallRestartsAfterItEnds() {
+        var r = AudioRecovery()
+        _ = r.handle(.callBegan, mic: .listening, room: .up)
+        _ = r.handle(.interruptionBegan, mic: .listening, room: .up)
+        XCTAssertEqual(r.handle(.interruptionEnded, mic: .listening, room: .up), .none)
+        XCTAssertTrue(r.held)
+        XCTAssertEqual(r.handle(.callEnded, mic: .listening, room: .up), .restartAudio)
+        XCTAssertFalse(r.held)
+    }
+
+    func testVoiceStartedDuringACallRestartsAfterIt() {
+        var r = AudioRecovery()
+        r.interrupted = true // connect() during a call
+        _ = r.handle(.callBegan, mic: .listening, room: .up)
+        XCTAssertEqual(r.handle(.callEnded, mic: .listening, room: .up), .restartAudio)
+    }
+
+    func testPauseSaysWhyOnlyWhenPausing() throws {
+        for (paused, want) in [(true, ["action": "pause", "why": "call"]), (false, ["action": "resume"])] {
+            let p = speechPacket(paused: paused, why: "call")
+            XCTAssertEqual(try JSONSerialization.jsonObject(with: p.data) as? [String: String], want)
+        }
+    }
+
     func testLiveActivityControlsAndSettings() {
         var s = ListeningAttributes.ContentState(muted: false)
         XCTAssertEqual([s.muteButton, s.pauseButton, s.pauseSymbol], ["Mute", "Pause", "pause.fill"])

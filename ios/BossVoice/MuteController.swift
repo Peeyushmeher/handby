@@ -58,26 +58,38 @@ func reconnectDelay(attempt: Int, immediate: Bool = false) -> TimeInterval {
 }
 
 /// Things iOS tells us about the audio session (a phone call, Siri, an alarm, coming back to the app).
-enum AudioEvent: Equatable { case interruptionBegan, interruptionEnded, callEnded, foreground, routeChanged, mediaServicesReset }
+enum AudioEvent: Equatable {
+    case interruptionBegan, interruptionEnded, callBegan, callEnded, foreground, routeChanged, mediaServicesReset
+}
 enum AudioAction: Equatable { case none, restartAudio, reconnect }
 
-/// Pure: what to do after an audio event. `interrupted` stays set until a recovery runs, because iOS
-/// often never sends interruption .ended after a phone call; the call ending, a route change, or coming
-/// back to the app then does the recovery instead. A failed recovery sets it again (VoiceSession).
+/// Pure: what to do after an audio event. O-0373: a call pauses from the first ring until the last call ends,
+/// and audio restarts only if iOS really interrupted us (a declined call leaves it alone). `interrupted` stays
+/// set until a recovery runs, because iOS often never sends interruption .ended after a phone call; the call
+/// ending, a route change, or coming back to the app then does the recovery instead. A failed recovery sets it
+/// again (VoiceSession).
 struct AudioRecovery {
     var interrupted = false
+    var onCall = false
+    /// Speech is paused while true.
+    var held: Bool { onCall || interrupted }
 
     mutating func handle(_ event: AudioEvent, mic: MicState, room: RoomLink) -> AudioAction {
+        if event == .callBegan { onCall = true; return .none }
+        if event == .callEnded { onCall = false }
         if event == .interruptionBegan { interrupted = mic != .idle; return .none }
         guard mic != .idle else { interrupted = false; return .none }
+        if onCall { // wait for the call to end; a route change is not a fault
+            if event == .mediaServicesReset { interrupted = true }
+            return .none
+        }
         let pending = interrupted
         switch event {
-        case .interruptionBegan: return .none
+        case .callBegan, .interruptionBegan: return .none
         case .mediaServicesReset: interrupted = false; return .reconnect
         case .interruptionEnded, .callEnded, .foreground, .routeChanged:
-            // A plain route change or foreground with nothing broken: leave the audio alone.
-            let audioEvent = event == .interruptionEnded || event == .callEnded
-            guard pending || audioEvent || (room == .down && event == .foreground) else { return .none }
+            // Nothing broken: leave the audio alone.
+            guard pending || event == .interruptionEnded || (room == .down && event == .foreground) else { return .none }
             interrupted = false
             return room == .down ? .reconnect : .restartAudio
         }
