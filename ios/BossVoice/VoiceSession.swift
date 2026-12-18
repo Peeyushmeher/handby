@@ -685,6 +685,8 @@ final class VoiceSession: NSObject, ObservableObject, RoomDelegate, UNUserNotifi
             // Edit 3: dropped = phone live, computer not ready. Not on .connecting: an SDK resume may get no fresh packet.
             if rl == .down, session.handoff != HandoffState() { session.handoff = HandoffState(); session.updateActivity() }
             session.cue(.room(rl))
+            // The pause or resume is skipped while the SDK reconnects itself: send the current one again.
+            if rl == .up { await session.applyPause() }
         }
     }
 
